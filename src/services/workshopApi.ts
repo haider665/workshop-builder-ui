@@ -2413,6 +2413,7 @@ export const workshopApi = {
     disposition: import('../types/procurementWorkflow').PartDisposition
     partName?: string
     partNumber?: string
+    partId?: string
     price?: number
     includeInProcurement?: boolean
     localVendorName?: string

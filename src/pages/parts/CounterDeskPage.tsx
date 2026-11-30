@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -20,18 +21,19 @@ import {
   FilterList,
   Inventory2,
   LocalShipping,
+  Refresh,
   Search,
 } from '@mui/icons-material'
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material'
 import { colors, pageLayout, radii, shadows } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
-import { useSessionStore } from '../../store/sessionStore'
 import { LiveCameraCapture } from '../../components/LiveCameraCapture'
 import { useBackendData } from '../../hooks/useCREData'
 import { workshopApi } from '../../services/workshopApi'
 import { useToast } from '../../hooks/useToast'
 import { matchesSearch } from '../../utils/search'
+import type { CWRequisition } from '../../types/cw'
 
 
 /* ─────────────────────── Helpers ─────────────────────────────── */
@@ -129,18 +131,72 @@ export function CounterDeskPage() {
   const [photoUploading, setPhotoUploading] = useState(false)
   const [photoFile, setPhotoFile] = useState<File | null>(null)
   const [photoPreview, setPhotoPreview] = useState<string>('')
-  
-  const sessionUser = useSessionStore((s) => s.user)
+  const [requisitions, setRequisitions] = useState<CWRequisition[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [busyReqId, setBusyReqId] = useState<string | null>(null)
+
   const toast = useToast()
-  const acknowledgeRequisition = useCwStore((s) => s.acknowledgeRequisition)
-  const pickRequisitionLine = useCwStore((s) => s.pickRequisitionLine)
   const bays = useCwStore((s) => s.bays)
 
   useBackendData()
 
-  /* ── Store data ── */
+  const loadRequisitions = useCallback(async () => {
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const pageSize = 100
+      let page = 1
+      const rows: CWRequisition[] = []
+      while (true) {
+        const response = await workshopApi.listRequisitions({ page, pageSize })
+        rows.push(...response.data)
+        if (!response.data.length || rows.length >= response.meta.total) break
+        page += 1
+      }
+      setRequisitions(rows)
+    } catch (cause) {
+      setLoadError('Unable to load counter requisitions. Please retry.')
+      toast.error(cause, 'Unable to load counter requisitions.')
+    } finally {
+      setLoading(false)
+    }
+  }, [toast])
 
-  const requisitions = useCwStore((s) => s.requisitions)
+  useEffect(() => {
+    void loadRequisitions()
+  }, [loadRequisitions])
+
+  const applyUpdated = (updated: CWRequisition) => {
+    setRequisitions((current) => current.map((row) => (row.id === updated.id ? updated : row)))
+  }
+
+  const acknowledge = async (reqId: string) => {
+    setBusyReqId(reqId)
+    try {
+      applyUpdated(await workshopApi.acknowledgeRequisition(reqId))
+      toast.success('Requisition acknowledged.')
+    } catch (cause) {
+      toast.error(cause, 'Unable to acknowledge this requisition.')
+    } finally {
+      setBusyReqId(null)
+    }
+  }
+
+  const pickParts = async (req: CWRequisition) => {
+    setBusyReqId(req.id)
+    try {
+      applyUpdated(await workshopApi.pickRequisition(req.id, req.lines.map((line) => ({ lineId: line.id, ready: true }))))
+      toast.success('Parts picked from counter stock.')
+    } catch (cause) {
+      toast.error(cause, 'Unable to pick these parts.')
+    } finally {
+      setBusyReqId(null)
+    }
+  }
+
+  /* ── Reference data ── */
+
   const appointments = useCwStore((s) => s.appointments)
   const customers = useCwStore((s) => s.customers)
   const vehicles = useCwStore((s) => s.vehicles)
@@ -252,6 +308,22 @@ export function CounterDeskPage() {
             It&apos;s {todayString()}
           </Typography>
         </Stack>
+
+        {loading && (
+          <Alert severity="info">Loading counter requisitions…</Alert>
+        )}
+        {loadError && (
+          <Alert
+            severity="error"
+            action={
+              <Button color="inherit" size="small" startIcon={<Refresh />} onClick={() => void loadRequisitions()}>
+                Retry
+              </Button>
+            }
+          >
+            {loadError}
+          </Alert>
+        )}
 
         {/* ════════════ Stat Cards ════════════ */}
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
@@ -538,7 +610,7 @@ export function CounterDeskPage() {
                   <TableRow>
                     <TableCell colSpan={7} sx={{ textAlign: 'center', py: 6, borderBottom: 'none' }}>
                       <Typography sx={{ fontSize: '0.875rem', color: colors.slate[400] }}>
-                        No requisitions found
+                        {loading ? 'Loading requisitions…' : loadError ? 'Unable to load requisitions.' : 'No requisitions found'}
                       </Typography>
                     </TableCell>
                   </TableRow>
@@ -658,8 +730,10 @@ export function CounterDeskPage() {
                               <Button
                                 size="small"
                                 variant="outlined"
-                                color="success"
-                                onClick={(e) => { e.stopPropagation(); acknowledgeRequisition(req.id, sessionUser?.id ?? ''); }}
+                                 color="success"
+                                 disabled={busyReqId === req.id}
+                                 onClick={(e) => { e.stopPropagation(); void acknowledge(req.id); }}
+
                               >
                                 Acknowledge
                               </Button>
@@ -668,11 +742,13 @@ export function CounterDeskPage() {
                               <Button
                                 size="small"
                                 variant="contained"
-                                color="info"
-                                onClick={(e) => {
+                                 color="info"
+                                 disabled={busyReqId === req.id}
+                                 onClick={(e) => {
+
                                   e.stopPropagation();
                                   const fullReq = requisitions.find((r) => r.id === req.id);
-                                  fullReq?.lines.forEach((l) => pickRequisitionLine(req.id, l.id, sessionUser?.id ?? ''));
+                                  if (fullReq) void pickParts(fullReq);
                                 }}
                               >
                                 Pick Parts
@@ -790,13 +866,13 @@ export function CounterDeskPage() {
                   <Button onClick={() => setSelectedReqId(null)}>Close</Button>
                   
                   {req.status === 'Sent to Store' && (
-                    <Button variant="outlined" color="success" onClick={() => { acknowledgeRequisition(req.id, sessionUser?.id ?? ''); setSelectedReqId(null); }}>
+                    <Button variant="outlined" color="success" disabled={busyReqId === req.id} onClick={() => { void acknowledge(req.id); setSelectedReqId(null); }}>
                       Acknowledge
                     </Button>
                   )}
                   {req.status === 'Request Received' && (
-                    <Button variant="contained" color="info" onClick={() => {
-                      req.lines.forEach((l) => pickRequisitionLine(req.id, l.id, sessionUser?.id ?? ''));
+                    <Button variant="contained" color="info" disabled={busyReqId === req.id} onClick={() => {
+                      void pickParts(req);
                       setSelectedReqId(null);
                     }}>
                       Pick Parts
@@ -848,7 +924,7 @@ export function CounterDeskPage() {
                     const updated = photoDialogAction === 'collect'
                       ? await workshopApi.collectRequisition(photoDialogReqId, { photoUrls: [uploaded.fileUrl] })
                       : await workshopApi.receiveRequisition(photoDialogReqId, { photoUrls: [uploaded.fileUrl] })
-                    useCwStore.setState((state) => ({ requisitions: state.requisitions.map((row) => row.id === updated.id ? updated : row) }))
+                    applyUpdated(updated)
                     toast.success(photoDialogAction === 'collect' ? 'Parts handover recorded.' : 'Parts receipt confirmed.')
                   } catch (cause) { toast.error(cause, 'Evidence upload failed. Please retake the photo.') }
                   finally { setPhotoUploading(false) }

@@ -179,6 +179,7 @@ type TriageSave = {
   disposition: PartDisposition
   partName: string
   partNumber?: string
+  partId?: string
   price?: number
   localVendorName?: string
   localPrice?: number
@@ -230,7 +231,9 @@ function LineItemRow({
         ...details,
         partName: partName.trim(),
         partNumber: partNumber.trim() || undefined,
-        ...(details.disposition === 'in_stock' ? { price } : {}),
+        ...(details.disposition === 'in_stock'
+          ? { partId: matchedPartStock?.partId, price }
+          : {}),
       })
     } finally {
       setSaving(false)
@@ -281,9 +284,10 @@ function LineItemRow({
               {matchedPartStock ? inventoryPriceChip(inventoryPrice) : null}
               <Chip
                 size="small"
-                  label={
-                    item.disposition === 'in_stock'
-                      ? 'Picked from counter'
+                      label={
+                        item.disposition === 'in_stock'
+                          ? 'Pick from counter'
+
                       : item.disposition === 'local_vendor'
                         ? `Local: ${item.localVendorName} — ৳${item.localPrice?.toLocaleString()}`
                         : item.disposition === 'foreign_vendor'
@@ -854,22 +858,27 @@ export function MockPartRequestsPage() {
   const handleSave = async (requestId: string, partRequestId: string, details: TriageSave) => {
     try {
       const updated = await workshopApi.savePartRequestTriage(partRequestId, details)
+      const queuedForCounter = details.disposition === 'in_stock'
       useMockProcurementStore.setState((state) => ({
-        partRequests: state.partRequests.map((request) =>
-          request.id !== requestId
-            ? request
-            : {
-                ...request,
-                lineItems: request.lineItems.map((line) =>
-                  line.id !== partRequestId ? line : lineItemFromServer(updated),
-                ),
-              },
-        ),
+        partRequests: state.partRequests
+          .map((request) =>
+            request.id !== requestId
+              ? request
+              : {
+                  ...request,
+                  lineItems: queuedForCounter
+                    ? request.lineItems.filter((line) => line.id !== partRequestId)
+                    : request.lineItems.map((line) =>
+                        line.id !== partRequestId ? line : lineItemFromServer(updated),
+                      ),
+                },
+          )
+          .filter((request) => request.lineItems.length > 0),
       }))
       setSnackError(false)
       setSnack(
-        details.disposition === 'in_stock'
-          ? 'Part picked from stock and saved'
+        queuedForCounter
+          ? 'Part queued for counter picking'
           : details.disposition === 'pending'
             ? 'Part details saved'
             : 'Triage saved',
@@ -1117,7 +1126,7 @@ export function MockPartRequestsPage() {
 
                     {allCompleted && !hasNonStockCompleted ? (
                       <Alert severity="success" sx={{ borderRadius: radii.sm }}>
-                        All items picked from stock. Add customer prices in the quotation panel below.
+                        All items queued for counter picking. Add customer prices in the quotation panel below.
                       </Alert>
                     ) : null}
                   </Stack>
