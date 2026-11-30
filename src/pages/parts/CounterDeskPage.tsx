@@ -121,6 +121,14 @@ const chipColors: Record<string, { bg: string; color: string }> = {
   Cancelled: { bg: '#F1F5F9', color: '#64748B' },
 }
 
+function hasPickProof(req?: Partial<CWRequisition>) {
+  return Boolean(req?.pickProofUrl || req?.pickSignatureUrl || req?.pickPhotoUrls?.length)
+}
+
+function hasReceiveProof(req?: Partial<CWRequisition>) {
+  return Boolean(req?.receiveProofUrl || req?.receiveSignatureUrl || req?.receivePhotoUrls?.length)
+}
+
 /* ─────────────────────── Component ──────────────────────────── */
 
 export function CounterDeskPage() {
@@ -239,6 +247,7 @@ export function CounterDeskPage() {
           partName: firstLine?.partName ?? '—',
           requestedBy: requester?.fullName ?? r.requestedByUserId,
           picker: user?.fullName ?? '—',
+          completed: hasPickProof(r),
           date: formatDate(r.pickedAt ?? r.updatedAt),
           time: formatTime(r.pickedAt ?? r.updatedAt),
         }
@@ -260,6 +269,7 @@ export function CounterDeskPage() {
           partName: firstLine?.partName ?? '—',
           requestedBy: requester?.fullName ?? r.requestedByUserId,
           technician: user?.fullName ?? '—',
+          completed: hasReceiveProof(r),
           date: formatDate(r.receivedAt ?? r.updatedAt),
           time: formatTime(r.receivedAt ?? r.updatedAt),
         }
@@ -396,6 +406,17 @@ export function CounterDeskPage() {
                         {card.partName}
                       </Typography>
                     </Box>
+                    <Chip
+                      size="small"
+                      label={card.completed ? 'Completed' : 'Ready for handover'}
+                      sx={{
+                        ml: 'auto',
+                        fontWeight: 700,
+                        fontSize: '0.65rem',
+                        bgcolor: card.completed ? '#DCFCE7' : '#DBEAFE',
+                        color: card.completed ? '#166534' : '#1E40AF',
+                      }}
+                    />
                   </Stack>
 
                   <Stack spacing={0.5} sx={{ mb: 1.5 }}>
@@ -463,6 +484,17 @@ export function CounterDeskPage() {
                         {card.partName}
                       </Typography>
                     </Box>
+                    <Chip
+                      size="small"
+                      label={card.completed ? 'Completed' : 'Received'}
+                      sx={{
+                        ml: 'auto',
+                        fontWeight: 700,
+                        fontSize: '0.65rem',
+                        bgcolor: card.completed ? '#DCFCE7' : '#DBEAFE',
+                        color: card.completed ? '#166534' : '#1E40AF',
+                      }}
+                    />
                   </Stack>
 
                   <Stack spacing={0.5} sx={{ mb: 1.5 }}>
@@ -754,7 +786,7 @@ export function CounterDeskPage() {
                                 Pick Parts
                               </Button>
                             )}
-                            {req.status === 'Picked' && !requisitions.find(r => r.id === req.id)?.pickProofUrl && (
+                            {req.status === 'Picked' && !hasPickProof(requisitions.find((r) => r.id === req.id)) && (
                               <Button
                                 size="small"
                                 variant="contained"
@@ -764,7 +796,7 @@ export function CounterDeskPage() {
                                 Hand Over
                               </Button>
                             )}
-                            {req.status === 'Picked' && requisitions.find(r => r.id === req.id)?.pickProofUrl && (
+                            {req.status === 'Picked' && hasPickProof(requisitions.find((r) => r.id === req.id)) && (
                               <Button
                                 size="small"
                                 variant="contained"
@@ -793,6 +825,8 @@ export function CounterDeskPage() {
           {(() => {
             const req = requisitions.find((r) => r.id === selectedReqId)
             if (!req) return null
+            const handoverProofs = [req.pickSignatureUrl, ...(req.pickPhotoUrls ?? [])].filter((url): url is string => Boolean(url))
+            const receiptProofs = [req.receiveSignatureUrl, ...(req.receivePhotoUrls ?? [])].filter((url): url is string => Boolean(url))
             return (
               <>
                 <DialogTitle>Requisition {req.requisitionNumber} Details</DialogTitle>
@@ -826,41 +860,35 @@ export function CounterDeskPage() {
                   </TableContainer>
                   
                   {/* Photo Proofs */}
-                  {(req.pickProofUrl || req.receivePhotoUrls?.length) && (
+                  {handoverProofs.length > 0 || receiptProofs.length > 0 ? (
                     <Box sx={{ mt: 3 }}>
                       <Typography variant="subtitle2" sx={{ mb: 1 }}>Photo Proofs</Typography>
-                      <Stack direction="row" spacing={2}>
-                        {req.pickProofUrl && (
-                          <Box sx={{ p: 1, border: `1px solid ${colors.border.default}`, borderRadius: 1 }}>
+                      <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', gap: 2 }}>
+                        {handoverProofs.map((url, i) => (
+                          <Box key={`handover-${i}`} sx={{ p: 1, border: `1px solid ${colors.border.default}`, borderRadius: 1 }}>
                             <Typography variant="caption" color="text.secondary">Handover</Typography>
                             <Box
-                              sx={{
-                                width: 80, height: 80, bgcolor: colors.slate[100],
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                mt: 0.5, borderRadius: 1
-                              }}
-                            >
-                              📷
-                            </Box>
+                              component="img"
+                              src={url}
+                              alt="Handover proof"
+                              sx={{ width: 80, height: 80, objectFit: 'cover', mt: 0.5, borderRadius: 1 }}
+                            />
                           </Box>
-                        )}
-                        {req.receivePhotoUrls?.map((_url, i) => (
-                          <Box key={i} sx={{ p: 1, border: `1px solid ${colors.border.default}`, borderRadius: 1 }}>
+                        ))}
+                        {receiptProofs.map((url, i) => (
+                          <Box key={`received-${i}`} sx={{ p: 1, border: `1px solid ${colors.border.default}`, borderRadius: 1 }}>
                             <Typography variant="caption" color="text.secondary">Received</Typography>
                             <Box
-                              sx={{
-                                width: 80, height: 80, bgcolor: colors.slate[100],
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                mt: 0.5, borderRadius: 1
-                              }}
-                            >
-                              📷
-                            </Box>
+                              component="img"
+                              src={url}
+                              alt="Receipt proof"
+                              sx={{ width: 80, height: 80, objectFit: 'cover', mt: 0.5, borderRadius: 1 }}
+                            />
                           </Box>
                         ))}
                       </Stack>
                     </Box>
-                  )}
+                  ) : null}
                 </DialogContent>
                 <DialogActions sx={{ p: 2, borderTop: `1px solid ${colors.border.default}` }}>
                   <Button onClick={() => setSelectedReqId(null)}>Close</Button>
@@ -878,12 +906,12 @@ export function CounterDeskPage() {
                       Pick Parts
                     </Button>
                   )}
-                  {req.status === 'Picked' && !req.pickProofUrl && (
+                  {req.status === 'Picked' && !hasPickProof(req) && (
                     <Button variant="contained" color="warning" onClick={() => { setSelectedReqId(null); setPhotoDialogAction('collect'); setPhotoDialogReqId(req.id); }}>
                       Hand Over
                     </Button>
                   )}
-                  {req.status === 'Picked' && req.pickProofUrl && (
+                  {req.status === 'Picked' && hasPickProof(req) && (
                     <Button variant="contained" color="success" onClick={() => {
                       setSelectedReqId(null); setPhotoDialogAction('receive'); setPhotoDialogReqId(req.id)
                     }}>
