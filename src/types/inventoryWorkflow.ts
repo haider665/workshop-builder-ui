@@ -83,12 +83,26 @@ export interface InventoryPendingReceipt {
   createdAt: string
 }
 
+export interface InventoryPendingRequisition {
+  id: string
+  materialRequestId: string
+  status: string
+  currentStage: string
+  quantity: number
+  warehouseId: string | null
+  requiredBy: string | null
+  requestedBy: string
+  createdAt: string
+  reason: string | null
+}
+
 export interface InventoryDetailResponse {
   position: InventoryPosition
   part: import('./cw').CWPart | null
   item: InventoryItemDetail | null
   movements: InventoryMovement[]
   pendingReceipts: InventoryPendingReceipt[]
+  pendingRequisitions?: InventoryPendingRequisition[]
   permissions: InventoryPermissions
 }
 

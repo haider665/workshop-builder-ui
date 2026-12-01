@@ -410,6 +410,9 @@ export function InventoryTrackerPage() {
       setRequisitionOpen(false)
       toast.success(`Requisition ${response.materialRequestId} submitted to the procurement pipeline.`)
       await loadPositions()
+      if (detailOpen && activePosition) {
+        await loadDetail(activePosition)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create stock requisition')
     } finally {
@@ -1062,6 +1065,44 @@ export function InventoryTrackerPage() {
                         {detail.item.itemName} ({detail.item.itemCode}) · {detail.item.uom || '—'} · valuation{' '}
                         <strong>{formatMoney(detail.item.valuationRate)}</strong>
                       </Typography>
+                    </Box>
+                  ) : null}
+
+                  {detail.pendingRequisitions?.length ? (
+                    <Box>
+                      <Typography sx={{ fontWeight: 700, color: colors.slate[900], mb: 1.25 }}>
+                        Pending Stock Requisitions
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500], mb: 1.25 }}>
+                        Requisitions sent to procurement but not yet received into stock.
+                      </Typography>
+                      <Stack spacing={1}>
+                        {detail.pendingRequisitions.map((req) => (
+                          <Box key={req.id} sx={{ border: `1px solid ${colors.border.default}`, borderRadius: radii.sm, p: 1.5, bgcolor: colors.slate[50] }}>
+                            <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 2 }}>
+                              <Box>
+                                <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                  <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: colors.slate[800] }}>
+                                    {req.materialRequestId}
+                                  </Typography>
+                                  <Chip size="small" label={req.currentStage || req.status} />
+                                </Stack>
+                                <Typography sx={{ fontSize: '0.75rem', color: colors.slate[400] }}>
+                                  Case {req.id} · {req.requestedBy} · {req.reason || 'No reason'}
+                                </Typography>
+                              </Box>
+                              <Box sx={{ textAlign: 'right' }}>
+                                <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: colors.slate[800] }}>
+                                  {req.quantity}
+                                </Typography>
+                                <Typography sx={{ fontSize: '0.75rem', color: colors.slate[400] }}>
+                                  {req.requiredBy ? `by ${req.requiredBy}` : 'pending'}
+                                </Typography>
+                              </Box>
+                            </Stack>
+                          </Box>
+                        ))}
+                      </Stack>
                     </Box>
                   ) : null}
 
