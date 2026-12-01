@@ -530,6 +530,10 @@ export type ProcurementCase = {
   updatedAt: string
   /** Original server stage, retained while the mock route is being migrated. */
   backendStage?: string
+  /** Additive source marker from the backend procurement case. */
+  sourceType?: string
+  materialRequestId?: string
+  warehouseName?: string
   /** Approved compare sheet used to create the standard Purchase Order. */
   compareSheetId?: string
   csProposal?: ProcurementDecisionRecord

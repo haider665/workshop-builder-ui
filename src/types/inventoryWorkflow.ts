@@ -121,6 +121,37 @@ export interface AdjustStockInput {
   attachmentFileIds?: string[]
 }
 
+export interface StockRequisitionInput {
+  company?: string
+  partId?: string
+  itemCode?: string
+  warehouseId: string
+  quantity: number
+  requiredBy?: string
+  reason: string
+}
+
+export interface StockRequisitionItem {
+  itemCode: string
+  itemName: string
+  quantity: number
+  uom: string | null
+  warehouseId: string
+  scheduleDate: string
+}
+
+export interface StockRequisitionResponse {
+  id: string
+  materialRequestId: string
+  company: string
+  status: string
+  docstatus: number
+  requiredBy: string | null
+  reason: string
+  items: StockRequisitionItem[]
+  procurementCase: Record<string, unknown> | null
+}
+
 export interface InventoryStockAttachment {
   id: string
   fileName: string

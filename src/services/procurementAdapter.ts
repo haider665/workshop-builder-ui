@@ -317,6 +317,9 @@ export function mapBackendProcurementCase(source: BackendCase): ProcurementCase 
     createdAt: text(source.createdAt) || new Date().toISOString(),
     updatedAt: text(source.updatedAt) || new Date().toISOString(),
     backendStage: text(source.currentStage),
+    sourceType: text(source.sourceType),
+    materialRequestId: text(source.materialRequestId),
+    warehouseName: text(records(record(source.requestContext).parts)[0]?.warehouseName) || text(records(record(source.requestContext).parts)[0]?.warehouseId),
     compareSheetId: text(source.compareSheetId),
     csProposal,
     csDecision: csProposal ? {

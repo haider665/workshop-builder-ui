@@ -2120,6 +2120,10 @@ export const workshopApi = {
     return request<import('../types/inventoryWorkflow').AdjustStockResponse>('/api/method/workshop.api.parts.adjust_stock', { method: 'POST', body: { data: input } })
   },
 
+  async createStockRequisition(input: import('../types/inventoryWorkflow').StockRequisitionInput): Promise<import('../types/inventoryWorkflow').StockRequisitionResponse> {
+    return request<import('../types/inventoryWorkflow').StockRequisitionResponse>('/api/method/workshop.api.parts.create_stock_requisition', { method: 'POST', body: { data: input } })
+  },
+
   stockEntryPrintUrl(id: string): string {
     return `${apiBaseUrl}/api/method/workshop.api.parts.stock_entry_print${buildQuery({ id })}`
   },

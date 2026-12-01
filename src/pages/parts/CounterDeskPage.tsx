@@ -33,7 +33,7 @@ import { useBackendData } from '../../hooks/useCREData'
 import { workshopApi } from '../../services/workshopApi'
 import { useToast } from '../../hooks/useToast'
 import { matchesSearch } from '../../utils/search'
-import type { CWRequisition } from '../../types/cw'
+import type { CWBay, CWRequisition, CWRequisitionLine } from '../../types/cw'
 
 
 /* ─────────────────────── Helpers ─────────────────────────────── */
@@ -129,6 +129,45 @@ function hasReceiveProof(req?: Partial<CWRequisition>) {
   return Boolean(req?.receiveProofUrl || req?.receiveSignatureUrl || req?.receivePhotoUrls?.length)
 }
 
+const PICKABLE_STATUSES = new Set(['Request Received', 'Part Ready', 'Partially Ready'])
+
+function PartLinesTable({ lines, bays }: { lines: CWRequisitionLine[]; bays: CWBay[] }) {
+  return (
+    <TableContainer>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>Part Name</TableCell>
+            <TableCell>Part Number</TableCell>
+            <TableCell>Qty</TableCell>
+            <TableCell>Rack Location</TableCell>
+            <TableCell>Bay</TableCell>
+            <TableCell>Status</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {lines.map((line) => {
+            const bay = bays.find((b) => b.id === line.bayId)
+            return (
+              <TableRow key={line.id}>
+                <TableCell>{line.partName}</TableCell>
+                <TableCell>{line.partNumber}</TableCell>
+                <TableCell>{line.quantity}</TableCell>
+                <TableCell>{line.rackLocation || '—'}</TableCell>
+                <TableCell>{bay?.name || '—'}</TableCell>
+                <TableCell>
+                  {line.status}
+                  {line.pendingReason ? ` (${line.pendingReason})` : ''}
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  )
+}
+
 /* ─────────────────────── Component ──────────────────────────── */
 
 export function CounterDeskPage() {
@@ -194,7 +233,10 @@ export function CounterDeskPage() {
   const pickParts = async (req: CWRequisition) => {
     setBusyReqId(req.id)
     try {
-      applyUpdated(await workshopApi.pickRequisition(req.id, req.lines.map((line) => ({ lineId: line.id, ready: true }))))
+      const lines = req.status === 'Partially Ready'
+        ? req.lines.filter((line) => line.status === 'Part Ready')
+        : req.lines.filter((line) => !['Received', 'Closed', 'Return Raised'].includes(line.status))
+      applyUpdated(await workshopApi.pickRequisition(req.id, lines.map((line) => ({ lineId: line.id, ready: true }))))
       toast.success('Parts picked from counter stock.')
     } catch (cause) {
       toast.error(cause, 'Unable to pick these parts.')
@@ -240,11 +282,11 @@ export function CounterDeskPage() {
       .map((r) => {
         const user = users.find((u) => u.id === r.pickedByUserId)
         const requester = users.find((u) => u.id === r.requestedByUserId)
-        const firstLine = r.lines[0]
+        const partSummary = r.lines.map((line) => `${line.partName} × ${line.quantity}`).join(' · ') || '—'
         return {
           id: r.id,
           reqNumber: r.requisitionNumber,
-          partName: firstLine?.partName ?? '—',
+          partSummary,
           requestedBy: requester?.fullName ?? r.requestedByUserId,
           picker: user?.fullName ?? '—',
           completed: hasPickProof(r),
@@ -262,11 +304,11 @@ export function CounterDeskPage() {
       .map((r) => {
         const user = users.find((u) => u.id === r.receivedByUserId)
         const requester = users.find((u) => u.id === r.requestedByUserId)
-        const firstLine = r.lines[0]
+        const partSummary = r.lines.map((line) => `${line.partName} × ${line.quantity}`).join(' · ') || '—'
         return {
           id: r.id,
           reqNumber: r.requisitionNumber,
-          partName: firstLine?.partName ?? '—',
+          partSummary,
           requestedBy: requester?.fullName ?? r.requestedByUserId,
           technician: user?.fullName ?? '—',
           completed: hasReceiveProof(r),
@@ -288,6 +330,15 @@ export function CounterDeskPage() {
     if (!search.trim()) return true
     return matchesSearch(r, search)
   })
+
+  const photoReq = requisitions.find((r) => r.id === photoDialogReqId)
+  const photoReqContext = enrichedReqs.find((r) => r.id === photoDialogReqId)
+  const photoLines = photoReq
+    ? photoDialogAction === 'collect'
+      ? photoReq.lines.filter((line) => line.status === 'Picked')
+      : photoReq.lines
+    : []
+  const photoDisplayLines = photoLines.length > 0 ? photoLines : (photoReq?.lines ?? [])
 
   /* ── Render ── */
 
@@ -403,7 +454,7 @@ export function CounterDeskPage() {
                         {card.reqNumber}
                       </Typography>
                       <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500] }}>
-                        {card.partName}
+                        {card.partSummary}
                       </Typography>
                     </Box>
                     <Chip
@@ -481,7 +532,7 @@ export function CounterDeskPage() {
                         {card.reqNumber}
                       </Typography>
                       <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500] }}>
-                        {card.partName}
+                        {card.partSummary}
                       </Typography>
                     </Box>
                     <Chip
@@ -770,7 +821,7 @@ export function CounterDeskPage() {
                                 Acknowledge
                               </Button>
                             )}
-                            {req.status === 'Request Received' && (
+                            {PICKABLE_STATUSES.has(req.status) && (
                               <Button
                                 size="small"
                                 variant="contained"
@@ -825,39 +876,44 @@ export function CounterDeskPage() {
           {(() => {
             const req = requisitions.find((r) => r.id === selectedReqId)
             if (!req) return null
+            const reqContext = enrichedReqs.find((r) => r.id === req.id)
             const handoverProofs = [req.pickSignatureUrl, ...(req.pickPhotoUrls ?? [])].filter((url): url is string => Boolean(url))
             const receiptProofs = [req.receiveSignatureUrl, ...(req.receivePhotoUrls ?? [])].filter((url): url is string => Boolean(url))
             return (
               <>
                 <DialogTitle>Requisition {req.requisitionNumber} Details</DialogTitle>
                 <DialogContent>
-                  <TableContainer>
-                    <Table size="small">
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Part Name</TableCell>
-                          <TableCell>Part Number</TableCell>
-                          <TableCell>Qty</TableCell>
-                          <TableCell>Bay</TableCell>
-                          <TableCell>Status</TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {req.lines.map((l) => {
-                          const bay = bays.find((b) => b.id === l.bayId)
-                          return (
-                            <TableRow key={l.id}>
-                              <TableCell>{l.partName}</TableCell>
-                              <TableCell>{l.partNumber}</TableCell>
-                              <TableCell>{l.quantity}</TableCell>
-                              <TableCell>{bay?.name || '—'}</TableCell>
-                              <TableCell>{l.status}</TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  </TableContainer>
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      mb: 2,
+                      border: `1px solid ${colors.border.default}`,
+                      borderRadius: radii.sm,
+                      bgcolor: colors.bg.subtle,
+                    }}
+                  >
+                    <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', alignItems: 'center', rowGap: 0.5 }}>
+                      <Typography sx={{ fontWeight: 700, fontSize: '0.85rem', color: colors.slate[900] }}>
+                        {req.requisitionNumber}
+                      </Typography>
+                      <Chip size="small" label={req.status} sx={{ fontWeight: 600, fontSize: '0.7rem' }} />
+                      <Typography sx={{ fontSize: '0.78rem', color: colors.slate[600] }}>
+                        Appointment: {reqContext?.appointmentNumber ?? req.appointmentId}
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.78rem', color: colors.slate[600] }}>
+                        Requested by: {reqContext?.requestedBy ?? req.requestedByUserId}
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.78rem', color: colors.slate[600] }}>
+                        Vehicle: {reqContext?.vehicle ?? '—'} {reqContext?.vin ? `(${reqContext.vin})` : ''}
+                      </Typography>
+                    </Stack>
+                    {req.urgencyNote && (
+                      <Typography sx={{ mt: 0.75, fontSize: '0.78rem', color: '#92400E' }}>
+                        Urgency note: {req.urgencyNote}
+                      </Typography>
+                    )}
+                  </Box>
+                  <PartLinesTable lines={req.lines} bays={bays} />
                   
                   {/* Photo Proofs */}
                   {handoverProofs.length > 0 || receiptProofs.length > 0 ? (
@@ -898,7 +954,7 @@ export function CounterDeskPage() {
                       Acknowledge
                     </Button>
                   )}
-                  {req.status === 'Request Received' && (
+                  {PICKABLE_STATUSES.has(req.status) && (
                     <Button variant="contained" color="info" disabled={busyReqId === req.id} onClick={() => {
                       void pickParts(req);
                       setSelectedReqId(null);
@@ -929,6 +985,30 @@ export function CounterDeskPage() {
           <DialogTitle>{photoDialogAction === 'collect' ? 'Capture Handover Photo' : 'Capture Receipt Photo'}</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ mt: 1 }}>
+              {photoReq && (
+                <Box
+                  sx={{
+                    p: 1.5,
+                    border: `1px solid ${colors.border.default}`,
+                    borderRadius: radii.sm,
+                    bgcolor: colors.bg.subtle,
+                  }}
+                >
+                  <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', alignItems: 'center', rowGap: 0.5, mb: 1 }}>
+                    <Typography sx={{ fontWeight: 700, fontSize: '0.85rem', color: colors.slate[900] }}>
+                      {photoReq.requisitionNumber}
+                    </Typography>
+                    <Chip size="small" label={photoReq.status} sx={{ fontWeight: 600, fontSize: '0.7rem' }} />
+                    <Typography sx={{ fontSize: '0.78rem', color: colors.slate[600] }}>
+                      Requested by: {photoReqContext?.requestedBy ?? photoReq.requestedByUserId}
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.78rem', color: colors.slate[600] }}>
+                      Vehicle: {photoReqContext?.vehicle ?? '—'} {photoReqContext?.vin ? `(${photoReqContext.vin})` : ''}
+                    </Typography>
+                  </Stack>
+                  <PartLinesTable lines={photoDisplayLines} bays={bays} />
+                </Box>
+              )}
               <LiveCameraCapture label={photoDialogAction === 'collect' ? 'Take handover photo' : 'Take receipt photo'} filenamePrefix={photoDialogAction === 'collect' ? 'parts-handover' : 'parts-receipt'} onCapture={(file) => { setPhotoFile(file); setPhotoPreview(URL.createObjectURL(file)) }} />
               {photoPreview && (
                 <Box

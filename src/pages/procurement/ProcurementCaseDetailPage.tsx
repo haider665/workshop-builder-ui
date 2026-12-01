@@ -1866,6 +1866,7 @@ export function ProcurementCaseDetailPage() {
   const currentIdx = PROCUREMENT_STEPS.indexOf(pc.currentStep)
   const isCompleted = pc.status === 'approved' || pc.status === 'rejected'
   const hasIncludedPart = Object.values(storeReviewSelections).some(Boolean)
+  const isStockCase = pc.sourceType === 'Stock Requisition'
   const printQuotation = (quotation: Quotation) => {
     if (!backendPc) {
       setSnack('Printing is available for saved procurement cases')
@@ -1915,23 +1916,27 @@ export function ProcurementCaseDetailPage() {
       try {
         const stage = backendPc.backendStage || ''
         if (stage === 'Procurement Review' || stage === 'Requested') {
-          if (!hasIncludedPart) throw new Error('Select at least one part for procurement.')
-          await workshopApi.procurementStoreReview(backendPc.id, {
-            storeReviewStatus: 'Local Shortage',
-            procurementType: 'Local',
-            vendorRoute: 'Enlisted Vendor',
-            note: effectiveActionNote,
-            parts: backendPc.parts.map((part) => {
-              const status = part.disposition === 'foreign_vendor' ? 'Foreign Required' : 'Local Shortage'
-              return {
-                partRequestId: part.lineItemId,
-                storeReviewStatus: status,
-                procurementType: status === 'Foreign Required' ? 'Foreign' : 'Local',
-                stockAvailable: 0,
-                includeInProcurement: storeReviewSelections[part.id] !== false,
-              }
-            }),
-          })
+          if (isStockCase) {
+            await workshopApi.procurementCaseAction(backendPc.id, 'complete_procurement_review', effectiveActionNote || 'Stock requisition reviewed')
+          } else {
+            if (!hasIncludedPart) throw new Error('Select at least one part for procurement.')
+            await workshopApi.procurementStoreReview(backendPc.id, {
+              storeReviewStatus: 'Local Shortage',
+              procurementType: 'Local',
+              vendorRoute: 'Enlisted Vendor',
+              note: effectiveActionNote,
+              parts: backendPc.parts.map((part) => {
+                const status = part.disposition === 'foreign_vendor' ? 'Foreign Required' : 'Local Shortage'
+                return {
+                  partRequestId: part.lineItemId,
+                  storeReviewStatus: status,
+                  procurementType: status === 'Foreign Required' ? 'Foreign' : 'Local',
+                  stockAvailable: 0,
+                  includeInProcurement: storeReviewSelections[part.id] !== false,
+                }
+              }),
+            })
+          }
           setBackendPc(await hydrateBackendProcurementCase(await workshopApi.procurementCase(backendPc.id)))
         } else if (stage === 'GM Approval' || stage === 'Management Approval') {
           const finalSelections = toDecisionItems(approvalSelections)
@@ -2060,7 +2065,7 @@ export function ProcurementCaseDetailPage() {
                 sx={{ fontWeight: 700, fontSize: '0.7rem', bgcolor: isCompleted ? (pc.status === 'approved' ? '#d1fae5' : '#fee2e2') : '#e0e7ff', color: isCompleted ? (pc.status === 'approved' ? '#047857' : '#b91c1c') : '#3730a3' }} />
             </Stack>
             <Typography sx={{ fontSize: '0.85rem', color: colors.slate[500] }}>
-              {pc.parts.map((p) => p.partName).join(', ')} — {pc.customerName}
+              {pc.parts.map((p) => p.partName).join(', ')} — {isStockCase ? `Stock requisition · ${pc.warehouseName || 'Warehouse'}` : pc.customerName}
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
@@ -2079,11 +2084,11 @@ export function ProcurementCaseDetailPage() {
         {/* Parts Details — always visible */}
         <PartsDetailsSection
           pc={pc}
-          selectionMode={pc.currentStep === 'store_review' && !isCompleted}
+          selectionMode={pc.currentStep === 'store_review' && !isCompleted && !isStockCase}
           selections={storeReviewSelections}
           onSelectionChange={(partId, included) => setStoreReviewSelections((current) => ({ ...current, [partId]: included }))}
         />
-        <VehicleInfoSection pc={pc} />
+        {isStockCase ? null : <VehicleInfoSection pc={pc} />}
 
         {/* Accumulated completed steps */}
         {pc.storeReview && currentIdx > 0 && pc.currentStep !== 'approval' ? <CompletedStepBadge label="Store Review" byName={pc.storeReview.actionByName} date={pc.storeReview.actionDate} note={pc.storeReview.note} /> : null}
@@ -2142,36 +2147,51 @@ export function ProcurementCaseDetailPage() {
             {/* Store Review */}
             {pc.currentStep === 'store_review' && (
               <Stack spacing={2}>
-                {pc.customerQuotationIds?.length ? (
-                  <Alert severity={(pc.customerDecisionSummary?.Rejected || 0) > 0 ? 'warning' : 'success'} sx={{ borderRadius: radii.sm }}>
-                    <Typography sx={{ fontWeight: 700, fontSize: '0.8rem', mb: 0.5 }}>Customer quotation decisions</Typography>
-                    <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                      {pc.customerQuotationIds.map((id) => (
-                        <Button
-                          key={id}
-                          size="small"
-                          startIcon={<Print sx={{ fontSize: '0.8rem !important' }} />}
-                          onClick={() => window.open(workshopApi.customerQuotationPrintUrl(id), '_blank', 'noopener,noreferrer')}
-                          sx={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'none', minWidth: 0, px: 0.75 }}
-                        >
-                          {id}
-                        </Button>
-                      ))}
-                      {Object.entries(pc.customerDecisionSummary || {}).map(([decision, count]) => (
-                        <Chip key={decision} size="small" label={`${decision}: ${count}`} sx={{ fontWeight: 700, fontSize: '0.65rem' }} />
-                      ))}
+                {isStockCase ? (
+                  <>
+                    <Alert severity="info" sx={{ borderRadius: radii.sm }}>
+                      Inventory replenishment requisition {pc.materialRequestId ? `(${pc.materialRequestId})` : ''} for <b>{pc.warehouseName || 'the selected warehouse'}</b>. Confirm the requested item and quantity, then send it to quotation collection.
+                    </Alert>
+                    <TextField size="small" label="Review note (optional)" value={actionNote} onChange={(e) => setActionNote(e.target.value)} multiline minRows={2} fullWidth />
+                    <Stack direction="row" spacing={1.5}>
+                      <Button variant="contained" onClick={handleApprove} sx={{ bgcolor: '#059669', fontWeight: 700, textTransform: 'none', borderRadius: radii.sm, '&:hover': { bgcolor: '#047857' } }}>Approve & Send to Quotations</Button>
+                      <Button variant="outlined" color="error" onClick={() => setShowReject(true)} sx={{ fontWeight: 700, textTransform: 'none', borderRadius: radii.sm }}>Return</Button>
                     </Stack>
-                  </Alert>
-                ) : null}
-                <Alert severity="info" sx={{ borderRadius: radii.sm }}>Select the parts that should go to procurement. Unselected parts stay on the case as <b>Not procured</b> with a red cross and are excluded from quotations.</Alert>
-                <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: hasIncludedPart ? '#047857' : '#b91c1c' }}>
-                  {Object.values(storeReviewSelections).filter(Boolean).length} of {pc.parts.length} parts selected for procurement
-                </Typography>
-                <TextField size="small" label="Note (optional)" value={actionNote} onChange={(e) => setActionNote(e.target.value)} multiline minRows={2} fullWidth />
-                <Stack direction="row" spacing={1.5}>
-                  <Button variant="contained" disabled={!hasIncludedPart} onClick={handleApprove} sx={{ bgcolor: '#059669', fontWeight: 700, textTransform: 'none', borderRadius: radii.sm, '&:hover': { bgcolor: '#047857' } }}>Approve & Send to Quotations</Button>
-                  <Button variant="outlined" color="error" onClick={() => setShowReject(true)} sx={{ fontWeight: 700, textTransform: 'none', borderRadius: radii.sm }}>Reject</Button>
-                </Stack>
+                  </>
+                ) : (
+                  <>
+                    {pc.customerQuotationIds?.length ? (
+                      <Alert severity={(pc.customerDecisionSummary?.Rejected || 0) > 0 ? 'warning' : 'success'} sx={{ borderRadius: radii.sm }}>
+                        <Typography sx={{ fontWeight: 700, fontSize: '0.8rem', mb: 0.5 }}>Customer quotation decisions</Typography>
+                        <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                          {pc.customerQuotationIds.map((id) => (
+                            <Button
+                              key={id}
+                              size="small"
+                              startIcon={<Print sx={{ fontSize: '0.8rem !important' }} />}
+                              onClick={() => window.open(workshopApi.customerQuotationPrintUrl(id), '_blank', 'noopener,noreferrer')}
+                              sx={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'none', minWidth: 0, px: 0.75 }}
+                            >
+                              {id}
+                            </Button>
+                          ))}
+                          {Object.entries(pc.customerDecisionSummary || {}).map(([decision, count]) => (
+                            <Chip key={decision} size="small" label={`${decision}: ${count}`} sx={{ fontWeight: 700, fontSize: '0.65rem' }} />
+                          ))}
+                        </Stack>
+                      </Alert>
+                    ) : null}
+                    <Alert severity="info" sx={{ borderRadius: radii.sm }}>Select the parts that should go to procurement. Unselected parts stay on the case as <b>Not procured</b> with a red cross and are excluded from quotations.</Alert>
+                    <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: hasIncludedPart ? '#047857' : '#b91c1c' }}>
+                      {Object.values(storeReviewSelections).filter(Boolean).length} of {pc.parts.length} parts selected for procurement
+                    </Typography>
+                    <TextField size="small" label="Note (optional)" value={actionNote} onChange={(e) => setActionNote(e.target.value)} multiline minRows={2} fullWidth />
+                    <Stack direction="row" spacing={1.5}>
+                      <Button variant="contained" disabled={!hasIncludedPart} onClick={handleApprove} sx={{ bgcolor: '#059669', fontWeight: 700, textTransform: 'none', borderRadius: radii.sm, '&:hover': { bgcolor: '#047857' } }}>Approve & Send to Quotations</Button>
+                      <Button variant="outlined" color="error" onClick={() => setShowReject(true)} sx={{ fontWeight: 700, textTransform: 'none', borderRadius: radii.sm }}>Reject</Button>
+                    </Stack>
+                  </>
+                )}
               </Stack>
             )}
 

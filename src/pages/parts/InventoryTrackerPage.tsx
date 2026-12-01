@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 import {
   Add,
+  AddShoppingCart,
   CalendarToday,
   CloudUpload,
   Edit,
@@ -30,11 +31,12 @@ import { FormDialog } from '../../components/FormDialog'
 import type { Column } from '../../components/DataTable'
 import { workshopApi } from '../../services/workshopApi'
 import type { CWPartStatus } from '../../types/cw'
-import type { AdjustStockInput, InventoryDetailResponse, InventoryPosition, UpdateInventoryInput } from '../../types/inventoryWorkflow'
+import type { AdjustStockInput, InventoryDetailResponse, InventoryPosition, StockRequisitionInput, UpdateInventoryInput } from '../../types/inventoryWorkflow'
 import { colors, pageLayout, shadows, radii } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
 import { useBackendData } from '../../hooks/useCREData'
 import { useCompanyStore } from '../../store/companyStore'
+import { useSessionStore } from '../../store/sessionStore'
 import { useToast } from '../../hooks/useToast'
 
 /* ─────────────────────── Constants ─────────────────────────── */
@@ -162,6 +164,9 @@ export function InventoryTrackerPage() {
   const [stockOpen, setStockOpen] = useState(false)
   const [stockSaving, setStockSaving] = useState(false)
   const [stockDraft, setStockDraft] = useState<StockDraft>({ quantity: '', valuationRate: '', postingDate: '', reason: '', grnNo: '', poNo: '', piNo: '', challanNo: '', files: [] })
+  const [requisitionOpen, setRequisitionOpen] = useState(false)
+  const [requisitionSaving, setRequisitionSaving] = useState(false)
+  const [requisitionDraft, setRequisitionDraft] = useState<{ position: InventoryPosition | null; quantity: string; requiredBy: string; reason: string }>({ position: null, quantity: '', requiredBy: '', reason: '' })
 
   const [search, setSearch] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -169,6 +174,13 @@ export function InventoryTrackerPage() {
 
   const vehicles = useCwStore((s) => s.vehicles)
   const selectedCompanyId = useCompanyStore((s) => s.selectedCompanyId)
+  const sessionUser = useSessionStore((s) => s.user)
+  const canCreateRequisition = Boolean(
+    sessionUser?.isAdministrator ||
+    sessionUser?.rawRoleIds.some((role) =>
+      ['system manager', 'admin', 'stock manager', 'warehouse manager', 'parts manager', 'store keeper'].includes(role.toLowerCase()),
+    ),
+  )
 
   const modelOptions = useMemo(
     () => [...new Set(vehicles.map((v) => v.modelVariant || v.model).filter(Boolean) as string[]), 'Universal'],
@@ -374,6 +386,37 @@ export function InventoryTrackerPage() {
     }
   }
 
+  async function submitStockRequisition() {
+    const position = requisitionDraft.position
+    const quantity = Number(requisitionDraft.quantity)
+    if (!position || !requisitionDraft.reason.trim()) return
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      setError('Requisition quantity must be greater than zero.')
+      return
+    }
+    setRequisitionSaving(true)
+    setError(null)
+    try {
+      const payload: StockRequisitionInput = {
+        company: selectedCompanyId || undefined,
+        partId: position.partId || undefined,
+        itemCode: position.partId ? undefined : position.itemCode,
+        warehouseId: position.warehouseId,
+        quantity,
+        reason: requisitionDraft.reason.trim(),
+      }
+      if (requisitionDraft.requiredBy) payload.requiredBy = requisitionDraft.requiredBy
+      const response = await workshopApi.createStockRequisition(payload)
+      setRequisitionOpen(false)
+      toast.success(`Requisition ${response.materialRequestId} submitted to the procurement pipeline.`)
+      await loadPositions()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create stock requisition')
+    } finally {
+      setRequisitionSaving(false)
+    }
+  }
+
   /* ── Table Columns ── */
 
   const columns: Column<InventoryPosition>[] = [
@@ -514,9 +557,11 @@ export function InventoryTrackerPage() {
               Track live ERPNext stock positions by warehouse
             </Typography>
           </Box>
-          <Button variant="contained" startIcon={<Add />} onClick={openCreate} sx={btnSx}>
-            + Add a Part
-          </Button>
+          <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap' }}>
+            <Button variant="contained" startIcon={<Add />} onClick={openCreate} sx={btnSx}>
+              + Add a Part
+            </Button>
+          </Stack>
         </Stack>
 
         {/* ── Search & Filter Bar ── */}
@@ -884,6 +929,64 @@ export function InventoryTrackerPage() {
           />
         </FormDialog>
 
+        <FormDialog
+          open={requisitionOpen}
+          onClose={() => setRequisitionOpen(false)}
+          title="Create Stock Requisition"
+          icon={<AddShoppingCart />}
+          onSubmit={() => void submitStockRequisition()}
+          submitLabel={requisitionSaving ? 'Submitting…' : 'Send to Procurement'}
+          submitDisabled={
+            requisitionSaving ||
+            !requisitionDraft.position ||
+            !requisitionDraft.reason.trim() ||
+            Number(requisitionDraft.quantity) <= 0
+          }
+        >
+          {requisitionDraft.position ? (
+            <Box sx={{ p: 1.5, borderRadius: radii.sm, bgcolor: colors.slate[50], border: `1px solid ${colors.border.subtle}` }}>
+              <Typography sx={{ fontSize: '0.85rem', fontWeight: 700, color: colors.slate[800] }}>
+                {requisitionDraft.position.partNumber ?? requisitionDraft.position.itemCode} · {requisitionDraft.position.itemName}
+              </Typography>
+              <Typography sx={{ fontSize: '0.72rem', color: colors.slate[500] }}>
+                {requisitionDraft.position.warehouseName} · available {requisitionDraft.position.available} · reorder at {requisitionDraft.position.reorderLevel}
+              </Typography>
+            </Box>
+          ) : null}
+          <TextField
+            label="Quantity"
+            type="number"
+            value={requisitionDraft.quantity}
+            onChange={(event) => setRequisitionDraft((current) => ({ ...current, quantity: event.target.value }))}
+            helperText={
+              requisitionDraft.position
+                ? `Available ${requisitionDraft.position.available} · reorder level ${requisitionDraft.position.reorderLevel}`
+                : 'Open a part and click Create Requisition.'
+            }
+            required
+            fullWidth
+          />
+          <TextField
+            label="Required by"
+            type="date"
+            value={requisitionDraft.requiredBy}
+            onChange={(event) => setRequisitionDraft((current) => ({ ...current, requiredBy: event.target.value }))}
+            slotProps={{ inputLabel: { shrink: true } }}
+            helperText="Leave blank to use today's date."
+            fullWidth
+          />
+          <TextField
+            label="Reason"
+            value={requisitionDraft.reason}
+            onChange={(event) => setRequisitionDraft((current) => ({ ...current, reason: event.target.value }))}
+            placeholder="e.g. Reorder level reached"
+            multiline
+            minRows={2}
+            required
+            fullWidth
+          />
+        </FormDialog>
+
         <Dialog open={detailOpen} onClose={() => setDetailOpen(false)} fullWidth maxWidth="md">
           <DialogTitle sx={{ fontWeight: 700, color: colors.slate[900] }}>
             {activePosition
@@ -1085,6 +1188,25 @@ export function InventoryTrackerPage() {
           <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
             {detail?.permissions.canEdit ? (
               <Button startIcon={<Edit />} onClick={openEditDetails}>Edit details</Button>
+            ) : null}
+            {canCreateRequisition && detail?.position ? (
+              <Button
+                variant="outlined"
+                startIcon={<AddShoppingCart />}
+                onClick={() => {
+                  const position = detail.position
+                  setRequisitionDraft({
+                    position,
+                    quantity: Math.max(position.reorderLevel - position.available, 1).toString(),
+                    requiredBy: '',
+                    reason: '',
+                  })
+                  setRequisitionOpen(true)
+                }}
+                sx={{ fontWeight: 600, borderRadius: '10px', px: 2.5 }}
+              >
+                Create Requisition
+              </Button>
             ) : null}
             {detail?.permissions.canAdjustStock ? (
               <Button variant="contained" startIcon={<Add />} onClick={openStockDialog} sx={btnSx}>

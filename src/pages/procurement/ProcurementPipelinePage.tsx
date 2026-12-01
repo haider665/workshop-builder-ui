@@ -212,7 +212,8 @@ export function ProcurementPipelinePage() {
                   <TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}>
                     <TableCell>Case #</TableCell>
                     <TableCell>Part</TableCell>
-                    <TableCell>Vehicle</TableCell>
+                    <TableCell>Source</TableCell>
+                    <TableCell>Vehicle / Warehouse</TableCell>
                     <TableCell>Type</TableCell>
                     <TableCell>Current Step</TableCell>
                     <TableCell>Status</TableCell>
@@ -264,12 +265,37 @@ export function ProcurementPipelinePage() {
                         ))}
                       </TableCell>
                       <TableCell>
-                        <Typography sx={{ fontSize: '0.82rem', color: colors.slate[600] }}>
-                          {c.vehicleName}
-                        </Typography>
-                        <Typography sx={{ fontSize: '0.7rem', color: colors.slate[400] }}>
-                          {c.customerName}
-                        </Typography>
+                        <Chip
+                          size="small"
+                          label={c.sourceType === 'Stock Requisition' ? 'Stock Requisition' : c.sourceType || 'Appointment'}
+                          sx={{
+                            fontWeight: 700,
+                            fontSize: '0.68rem',
+                            bgcolor: c.sourceType === 'Stock Requisition' ? '#ffedd5' : colors.slate[100],
+                            color: c.sourceType === 'Stock Requisition' ? '#c2410c' : colors.slate[600],
+                          }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        {c.sourceType === 'Stock Requisition' ? (
+                          <>
+                            <Typography sx={{ fontSize: '0.82rem', color: colors.slate[600] }}>
+                              {c.warehouseName || 'Stock replenishment'}
+                            </Typography>
+                            <Typography sx={{ fontSize: '0.7rem', color: colors.slate[400] }}>
+                              {c.materialRequestId ? `MR ${c.materialRequestId}` : 'Inventory requisition'}
+                            </Typography>
+                          </>
+                        ) : (
+                          <>
+                            <Typography sx={{ fontSize: '0.82rem', color: colors.slate[600] }}>
+                              {c.vehicleName}
+                            </Typography>
+                            <Typography sx={{ fontSize: '0.7rem', color: colors.slate[400] }}>
+                              {c.customerName}
+                            </Typography>
+                          </>
+                        )}
                       </TableCell>
                       <TableCell>
                         {(() => {
