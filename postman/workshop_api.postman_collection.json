@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "bb069fc4-45f7-5f21-8eb6-0199b3d8cd12",
     "name": "Workshop API",
-    "description": "Workshop application API collection.\n\n## Authentication\n\n1. **Session auth (recommended for local testing):** open **Authentication & Session → Auth → csrf_token**, send it, then send **login** with the `username` and `password` environment variables set. Postman keeps the Frappe session cookie. The collection pre-request script automatically applies the current `csrf_token` cookie as `X-Frappe-CSRF-Token`.\n2. **API key auth:** set `apiKey` and `apiSecret` in the active environment. The collection pre-request script sends `Authorization: token <apiKey>:<apiSecret>`. Leave both blank to use session auth.\n\nRun **Authentication & Session → Auth → me** after login to confirm the session and inspect the current user/capabilities.\n\n## Required environment\n\nSet `baseUrl` (for example `https://cw.dotech.biz`) and `company`. Most Workshop endpoints require `X-CW-Company`, which the collection adds from `{{company}}`. Set `pageSize`, `recordId`, `partId`, `warehouseId`, and other variables as needed.\n\n## Notes\n\n- Every request targets `{{baseUrl}}/api/method/<python.path>`.\n- Requests were generated from Workshop's whitelisted source functions, including public functions registered through `workshop/api/whitelist.py`.\n- GET requests include likely query parameters. POST/PATCH/PUT/DELETE requests include a JSON body with both a `{\"data\": {...}}` wrapper and flat copies of the same keys for compatibility with both payload styles used by Workshop APIs.\n- Placeholder values are intentionally generic. Fill the environment/request fields with real DocType names and IDs before sending mutations.\n- Requests that recursively call internals or permission helpers are included because they are whitelisted, but should not normally be called from a client.\n",
+    "description": "Workshop application API collection.\n\n## Authentication\n\n1. **Session auth (recommended for local testing):** open **Authentication & Session → Auth → csrf_token**, send it, then send **login** with the `username` and `password` environment variables set. Postman keeps the Frappe session cookie. The collection pre-request script automatically applies the current `csrf_token` cookie as `X-Frappe-CSRF-Token`.\n2. **API key auth:** set `apiKey` and `apiSecret` in the active environment. The collection pre-request script sends `Authorization: token <apiKey>:<apiSecret>`. Leave both blank to use session auth.\n\nRun **Authentication & Session → Auth → me** after login to confirm the session and inspect the current user/capabilities.\n\n## Required environment\n\nSet `baseUrl` to the **Frappe backend origin**, not the Next/Vite frontend origin. For local bench use `http://localhost:8000`; for the committed production example use `https://cw.elfbd.com`. If Postman returns an HTML login page, `baseUrl` is pointing at the frontend instead of Frappe. Set `siteName` to the Frappe site name (for example `cw.dotech.biz`); the collection sends it as `X-Frappe-Site-Name`. Most Workshop endpoints also require `X-CW-Company`, which the collection adds from `{{company}}`. Set `pageSize`, `recordId`, `partId`, `warehouseId`, and other variables as needed.\n\n## Notes\n\n- Every request targets `{{baseUrl}}/api/method/<python.path>`.\n- Requests were generated from Workshop's whitelisted source functions, including public functions registered through `workshop/api/whitelist.py`.\n- GET requests include likely query parameters. POST/PATCH/PUT/DELETE requests include a JSON body with both a `{\"data\": {...}}` wrapper and flat copies of the same keys for compatibility with both payload styles used by Workshop APIs.\n- Placeholder values are intentionally generic. Fill the environment/request fields with real DocType names and IDs before sending mutations.\n- Requests that recursively call internals or permission helpers are included because they are whitelisted, but should not normally be called from a client.\n",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -37,7 +37,23 @@
                 },
                 "description": "**GET** `/api/method/workshop.api.auth.csrf_token`\n\nGuest access allowed  \nAllowed methods: GET\n\nDoes not require an authenticated session."
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"CSRF token received\", () => {",
+                      "  pm.expect(pm.response.code).to.eql(200);",
+                      "  pm.expect(pm.response.json().csrf_token).to.be.a(\"string\");",
+                      "});",
+                      "const body = pm.response.json();",
+                      "if (body.csrf_token) pm.environment.set(\"csrfToken\", body.csrf_token);"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "login",
@@ -93,7 +109,8 @@
                       "if (response.siteName) pm.environment.set(\"siteName\", response.siteName);",
                       "pm.sendRequest({",
                       "  url: pm.variables.replaceIn(\"{{baseUrl}}/api/method/workshop.api.auth.csrf_token\"),",
-                      "  method: \"GET\"",
+                      "  method: \"GET\",",
+                      "  header: { \"X-Frappe-Site-Name\": pm.environment.get(\"siteName\") || pm.collectionVariables.get(\"siteName\") || \"\" }",
                       "}, (error, result) => {",
                       "  if (!error && result.code === 200) {",
                       "    const body = result.json();",
@@ -32050,11 +32067,15 @@
           "if (apiKey && apiSecret) {",
           "  pm.request.headers.upsert({ key: \"Authorization\", value: `token ${apiKey}:${apiSecret}` });",
           "}",
+          "const siteName = getVar(\"siteName\");",
+          "if (siteName) {",
+          "  pm.request.headers.upsert({ key: \"X-Frappe-Site-Name\", value: siteName });",
+          "}",
           "const company = getVar(\"company\");",
           "if (company) {",
           "  pm.request.headers.upsert({ key: \"X-CW-Company\", value: company });",
           "}",
-          "const csrf = pm.cookies.get(\"csrf_token\") || pm.environment.get(\"csrfToken\");",
+          "const csrf = pm.environment.get(\"csrfToken\") || pm.cookies.get(\"csrf_token\");",
           "if (csrf) {",
           "  pm.request.headers.upsert({ key: \"X-Frappe-CSRF-Token\", value: csrf });",
           "}"
@@ -32065,11 +32086,15 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://cw.dotech.biz"
+      "value": "http://localhost:8000"
     },
     {
       "key": "company",
       "value": "Continental Works"
+    },
+    {
+      "key": "siteName",
+      "value": "cw.dotech.biz"
     },
     {
       "key": "pageSize",
