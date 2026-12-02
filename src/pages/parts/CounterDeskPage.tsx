@@ -26,7 +26,7 @@ import {
   Refresh,
   Search,
 } from '@mui/icons-material'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material'
 import { colors, pageLayout, radii, shadows } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
@@ -202,30 +202,46 @@ export function CounterDeskPage() {
 
   useBackendData()
 
+  const loadGeneration = useRef(0)
+
   const loadRequisitions = useCallback(async () => {
+    const generation = ++loadGeneration.current
     setLoading(true)
     setLoadError(null)
     try {
       const pageSize = 100
-      let page = 1
-      const rows: CWRequisition[] = []
-      while (true) {
-        const response = await workshopApi.listRequisitions({ page, pageSize })
-        rows.push(...response.data)
-        if (!response.data.length || rows.length >= response.meta.total) break
-        page += 1
+      const first = await workshopApi.listRequisitions({ page: 1, pageSize })
+      if (generation !== loadGeneration.current) return
+      setRequisitions(first.data)
+      setLoading(false)
+
+      const totalPages = Math.ceil((first.meta.total ?? first.data.length) / pageSize)
+      for (let page = 2; page <= totalPages; page += 1) {
+        if (generation !== loadGeneration.current) return
+        try {
+          const next = await workshopApi.listRequisitions({ page, pageSize })
+          if (generation !== loadGeneration.current) return
+          setRequisitions((current) => {
+            const seen = new Set(current.map((row) => row.id))
+            return [...current, ...next.data.filter((row) => !seen.has(row.id))]
+          })
+        } catch (cause) {
+          console.warn(`[counter-desk] requisitions page ${page} failed; keeping loaded data`, cause)
+          break
+        }
       }
-      setRequisitions(rows)
     } catch (cause) {
+      if (generation !== loadGeneration.current) return
       setLoadError('Unable to load counter requisitions. Please retry.')
       toast.error(cause, 'Unable to load counter requisitions.')
     } finally {
-      setLoading(false)
+      if (generation === loadGeneration.current) setLoading(false)
     }
   }, [toast])
 
   useEffect(() => {
     void loadRequisitions()
+    return () => { loadGeneration.current += 1 }
   }, [loadRequisitions])
 
   const applyUpdated = (updated: CWRequisition) => {

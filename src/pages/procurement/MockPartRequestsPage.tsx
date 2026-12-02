@@ -32,10 +32,12 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMockProcurementStore } from '../../store/mockProcurementStore'
+import { useCwStore } from '../../store/cwStore'
+import { useBackendData } from '../../hooks/useCREData'
 import { workshopApi } from '../../services/workshopApi'
 import { useCompanyStore } from '../../store/companyStore'
 import { colors, radii, shadows } from '../../theme/tokens'
-import type { CWPart } from '../../types/cw'
+import type { CWAppointment, CWCustomer, CWPart, CWVehicle } from '../../types/cw'
 import type { CustomerQuotation, LivePartRequest, MockPartRequest, PartDisposition, PartLineItem } from '../../types/procurementWorkflow'
 
 const DISPOSITION_OPTIONS: { value: PartDisposition; label: string }[] = [
@@ -182,6 +184,38 @@ function lineItemFromServer(row: LivePartRequest): PartLineItem {
     localDeliveryDays: row.localDeliveryDays,
     foreignNote: row.foreignNote,
     completed,
+  }
+}
+
+function partRequestFromRows(
+  appointmentId: string,
+  rows: LivePartRequest[],
+  procurementCaseId: string | undefined,
+  context: {
+    appointment?: CWAppointment | null
+    customer?: CWCustomer | null
+    vehicle?: CWVehicle | null
+    quotation?: CustomerQuotation | null
+  } = {},
+): MockPartRequest {
+  const { appointment, customer, vehicle, quotation } = context
+  return {
+    id: appointmentId,
+    procurementCaseId,
+    requestNumber: appointmentId,
+    vehicleName: vehicle
+      ? [vehicle.registrationNo, vehicle.make, vehicle.model].filter(Boolean).join(' · ')
+      : rows[0]?.vin
+        ? `VIN ${rows[0].vin}`
+        : 'Appointment vehicle',
+    vin: rows[0]?.vin ?? vehicle?.vin ?? null,
+    customerName: customer?.fullName || 'Workshop customer',
+    customerPhone: customer?.phone || '',
+    requestedByName: rows[0]?.requestedBy ?? '—',
+    requestedAt: rows[0]?.createdAt ?? new Date().toISOString(),
+    notes: appointment?.concerns || appointment?.notes || undefined,
+    lineItems: rows.map(lineItemFromServer),
+    customerQuotation: quotation ?? null,
   }
 }
 
@@ -883,6 +917,7 @@ function CustomerQuotationPanel({
 
 export function MockPartRequestsPage() {
   const navigate = useNavigate()
+  useBackendData()
   const partRequests = useMockProcurementStore((s) => s.partRequests)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [snack, setSnack] = useState<string | null>(null)
@@ -901,16 +936,24 @@ export function MockPartRequestsPage() {
     setPartCatalogLoaded(false)
     void (async () => {
       try {
-        const first = await workshopApi.listParts({ page: 1, pageSize: 100, status: 'Active' })
-        const parts = [...first.data]
-        const totalPages = Math.min(Math.ceil((first.meta.total || 0) / 100), 20)
+        const pageSize = 200
+        const first = await workshopApi.listParts({ page: 1, pageSize, status: 'Active' })
+        if (cancelled) return
+        let catalog = buildPartStockCatalog(first.data)
+        setPartStockCatalog(catalog)
+        setPartCatalogLoaded(true)
+
+        const totalPages = Math.min(Math.ceil((first.meta.total || 0) / pageSize), 20)
         for (let page = 2; page <= totalPages; page += 1) {
-          const response = await workshopApi.listParts({ page, pageSize: 100, status: 'Active' })
-          parts.push(...response.data)
-        }
-        if (!cancelled) {
-          setPartStockCatalog(buildPartStockCatalog(parts))
-          setPartCatalogLoaded(true)
+          if (cancelled) return
+          try {
+            const response = await workshopApi.listParts({ page, pageSize, status: 'Active' })
+            if (cancelled) return
+            catalog = { ...buildPartStockCatalog(response.data), ...catalog }
+            setPartStockCatalog(catalog)
+          } catch {
+            break
+          }
         }
       } catch {
         if (!cancelled) {
@@ -984,36 +1027,48 @@ export function MockPartRequestsPage() {
       )
       const grouped = new Map<string, LivePartRequest[]>()
       liveRows.forEach((row) => grouped.set(row.appointmentId, [...(grouped.get(row.appointmentId) || []), row]))
-      const mapped = await Promise.all([...grouped.entries()].map(async ([appointmentId, rows]) => {
-        // The part-request endpoint intentionally returns only request data.
-        // Hydrate the appointment's customer and vehicle here so the mock
-        // workflow remains the same appointment-centred file used by the
-        // real procurement case screen.
-        const appointment = await workshopApi.getAppointment(appointmentId).catch(() => null)
-        const [customer, vehicle] = appointment
-          ? await Promise.all([
-              appointment.customerId ? workshopApi.getCustomer(appointment.customerId).catch(() => null) : Promise.resolve(null),
-              appointment.vehicleId ? workshopApi.getVehicle(appointment.vehicleId).catch(() => null) : Promise.resolve(null),
-            ])
-          : [null, null]
-        const quotations = await workshopApi.listCustomerQuotations({ appointmentId, pageSize: 100 }).catch(() => ({ data: [] as CustomerQuotation[] }))
-        return {
-          id: appointmentId,
-          procurementCaseId: caseByAppointment.get(appointmentId),
-          requestNumber: appointmentId,
-          vehicleName: vehicle ? [vehicle.registrationNo, vehicle.make, vehicle.model].filter(Boolean).join(' · ') : 'Appointment vehicle',
-          vin: rows[0].vin ?? vehicle?.vin ?? null,
-          customerName: customer?.fullName || 'Workshop customer',
-          customerPhone: customer?.phone || '',
-          requestedByName: rows[0].requestedBy,
-          requestedAt: rows[0].createdAt,
-          notes: appointment?.concerns || appointment?.notes || undefined,
-          lineItems: rows.map(lineItemFromServer),
-          customerQuotation: quotations.data[0] || null,
-        }
+      const groups = [...grouped.entries()]
+      const store = useCwStore.getState()
+      const appointmentById = new Map(store.appointments.map((appointment) => [appointment.id, appointment]))
+      const customerById = new Map(store.customers.map((customer) => [customer.id, customer]))
+      const vehicleById = new Map(store.vehicles.map((vehicle) => [vehicle.id, vehicle]))
+
+      const initial = groups.map(([appointmentId, rows]) => {
+        const appointment = appointmentById.get(appointmentId)
+        const customer = appointment ? customerById.get(appointment.customerId) : undefined
+        const vehicle = appointment ? vehicleById.get(appointment.vehicleId) : undefined
+        return partRequestFromRows(appointmentId, rows, caseByAppointment.get(appointmentId), { appointment, customer, vehicle })
+      })
+      useMockProcurementStore.setState({ partRequests: initial })
+
+      const mapped = await Promise.all(groups.map(async ([appointmentId, rows]) => {
+        // Prefer the shared store; only fetch context for requests whose
+        // appointment was created after the current hydration snapshot.
+        const appointment = appointmentById.get(appointmentId)
+          ?? await workshopApi.getAppointment(appointmentId).catch(() => null)
+        const cachedCustomer = appointment ? customerById.get(appointment.customerId) : undefined
+        const cachedVehicle = appointment ? vehicleById.get(appointment.vehicleId) : undefined
+        const [customer, vehicle, quotations] = await Promise.all([
+          cachedCustomer
+            ? Promise.resolve(cachedCustomer)
+            : appointment?.customerId
+              ? workshopApi.getCustomer(appointment.customerId).catch(() => null)
+              : Promise.resolve(null),
+          cachedVehicle
+            ? Promise.resolve(cachedVehicle)
+            : appointment?.vehicleId
+              ? workshopApi.getVehicle(appointment.vehicleId).catch(() => null)
+              : Promise.resolve(null),
+          workshopApi.listCustomerQuotations({ appointmentId, pageSize: 100 }).catch(() => ({ data: [] as CustomerQuotation[] })),
+        ])
+        return partRequestFromRows(appointmentId, rows, caseByAppointment.get(appointmentId), {
+          appointment,
+          customer,
+          vehicle,
+          quotation: quotations.data[0] || null,
+        })
       }))
-      // Keep the established visual component and hydrate its data from the API.
-      useMockProcurementStore.setState({ partRequests: mapped })
+      if (!cancelled) useMockProcurementStore.setState({ partRequests: mapped })
     }).catch(() => {
       if (!cancelled) useMockProcurementStore.setState({ partRequests: [] })
     })
