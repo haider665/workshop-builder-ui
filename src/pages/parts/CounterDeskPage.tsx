@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Chip,
+  IconButton,
   InputAdornment,
   Stack,
   Table,
@@ -19,6 +20,7 @@ import {
   CheckCircle,
   DirectionsCar,
   FilterList,
+  InfoOutlined,
   Inventory2,
   LocalShipping,
   Refresh,
@@ -65,6 +67,17 @@ function initials(name: string) {
     .map((w) => w[0])
     .join('')
     .toUpperCase()
+}
+
+function InfoRow({ label, value }: { label: string; value?: string | number | null }) {
+  return (
+    <Stack direction="row" spacing={2} sx={{ justifyContent: 'space-between', py: 1, borderBottom: `1px solid ${colors.border.subtle}` }}>
+      <Typography sx={{ fontSize: '0.8rem', color: colors.slate[500] }}>{label}</Typography>
+      <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: colors.slate[900], textAlign: 'right' }}>
+        {value ?? '—'}
+      </Typography>
+    </Stack>
+  )
 }
 
 /* ─────────────────────── Styles ──────────────────────────────── */
@@ -173,6 +186,7 @@ function PartLinesTable({ lines, bays }: { lines: CWRequisitionLine[]; bays: CWB
 export function CounterDeskPage() {
   const [search, setSearch] = useState('')
   const [selectedReqId, setSelectedReqId] = useState<string | null>(null)
+  const [infoPickerId, setInfoPickerId] = useState<string | null>(null)
   const [photoDialogReqId, setPhotoDialogReqId] = useState<string | null>(null)
   const [photoDialogAction, setPhotoDialogAction] = useState<'collect' | 'receive'>('collect')
   const [photoUploading, setPhotoUploading] = useState(false)
@@ -251,6 +265,7 @@ export function CounterDeskPage() {
   const customers = useCwStore((s) => s.customers)
   const vehicles = useCwStore((s) => s.vehicles)
   const users = useCwStore((s) => s.users)
+  const jobs = useCwStore((s) => s.jobs)
 
   /* ── Enriched requisitions ── */
 
@@ -282,19 +297,29 @@ export function CounterDeskPage() {
       .map((r) => {
         const user = users.find((u) => u.id === r.pickedByUserId)
         const requester = users.find((u) => u.id === r.requestedByUserId)
+        const appointment = appointments.find((a) => a.id === r.appointmentId)
+        const job = jobs.find((j) => j.appointmentId === r.appointmentId)
+        const vehicle = appointment ? vehicles.find((v) => v.id === appointment.vehicleId) : undefined
         const partSummary = r.lines.map((line) => `${line.partName} × ${line.quantity}`).join(' · ') || '—'
         return {
           id: r.id,
           reqNumber: r.requisitionNumber,
+          appointmentNumber: appointment?.id ?? r.appointmentId ?? '—',
+          jobNumber: job?.id ?? '—',
           partSummary,
           requestedBy: requester?.fullName ?? r.requestedByUserId,
           picker: user?.fullName ?? '—',
           completed: hasPickProof(r),
           date: formatDate(r.pickedAt ?? r.updatedAt),
           time: formatTime(r.pickedAt ?? r.updatedAt),
+          registrationNo: vehicle?.registrationNo ?? '—',
+          vin: vehicle?.vin ?? '—',
+          make: vehicle?.make ?? '',
+          model: vehicle?.model ?? '',
+          modelYear: vehicle?.modelYear,
         }
       })
-  }, [requisitions, users])
+  }, [requisitions, users, appointments, jobs, vehicles])
 
   /* ── Receiver cards (requisitions in Received status) ── */
 
@@ -331,6 +356,7 @@ export function CounterDeskPage() {
     return matchesSearch(r, search)
   })
 
+  const infoPickerCard = pickerCards.find((card) => card.id === infoPickerId)
   const photoReq = requisitions.find((r) => r.id === photoDialogReqId)
   const photoReqContext = enrichedReqs.find((r) => r.id === photoDialogReqId)
   const photoLines = photoReq
@@ -472,6 +498,18 @@ export function CounterDeskPage() {
 
                   <Stack spacing={0.5} sx={{ mb: 1.5 }}>
                     <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500] }}>
+                      Appointment:{' '}
+                      <Box component="span" sx={{ fontWeight: 600, color: colors.slate[700] }}>
+                        {card.appointmentNumber}
+                      </Box>
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500] }}>
+                      Job:{' '}
+                      <Box component="span" sx={{ fontWeight: 600, color: colors.slate[700] }}>
+                        {card.jobNumber}
+                      </Box>
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500] }}>
                       Requested By:{' '}
                       <Box component="span" sx={{ fontWeight: 600, color: colors.slate[700] }}>
                         {card.requestedBy}
@@ -489,6 +527,20 @@ export function CounterDeskPage() {
                     <Box sx={badgeSx}>{card.date}</Box>
                     <Box sx={badgeSx}>{card.time}</Box>
                     <Box sx={{ flex: 1 }} />
+                    <IconButton
+                      size="small"
+                      aria-label={`Vehicle information for ${card.reqNumber}`}
+                      title="Vehicle information"
+                      onClick={() => setInfoPickerId(card.id)}
+                      sx={{
+                        border: `1px solid ${colors.border.default}`,
+                        color: colors.slate[600],
+                        p: 0.5,
+                        '&:hover': { borderColor: colors.border.strong, bgcolor: colors.bg.subtle },
+                      }}
+                    >
+                      <InfoOutlined sx={{ fontSize: '1rem' }} />
+                    </IconButton>
                     <Button
                       size="small"
                       variant="outlined"
@@ -978,6 +1030,33 @@ export function CounterDeskPage() {
               </>
             )
           })()}
+        </Dialog>
+
+        {/* Vehicle Information Dialog */}
+        <Dialog open={!!infoPickerId} onClose={() => setInfoPickerId(null)} maxWidth="sm" fullWidth>
+          <DialogTitle>Vehicle Information</DialogTitle>
+          <DialogContent>
+            {infoPickerCard ? (
+              <Box sx={{ mt: 1 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.5, flexWrap: 'wrap' }}>
+                  <Typography sx={{ fontWeight: 700, fontSize: '0.85rem', color: colors.slate[900] }}>
+                    {infoPickerCard.reqNumber}
+                  </Typography>
+                  <Chip size="small" label={infoPickerCard.completed ? 'Completed' : 'Ready for handover'} sx={{ fontWeight: 700, fontSize: '0.68rem' }} />
+                </Stack>
+                <InfoRow label="Registration Number" value={infoPickerCard.registrationNo} />
+                <InfoRow label="VIN" value={infoPickerCard.vin} />
+                <InfoRow label="Make" value={infoPickerCard.make} />
+                <InfoRow label="Model" value={infoPickerCard.model} />
+                <InfoRow label="Year" value={infoPickerCard.modelYear} />
+                <InfoRow label="Appointment Number" value={infoPickerCard.appointmentNumber} />
+                <InfoRow label="Job Number" value={infoPickerCard.jobNumber} />
+              </Box>
+            ) : null}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setInfoPickerId(null)}>Close</Button>
+          </DialogActions>
         </Dialog>
 
         {/* Photo Capture Dialog */}

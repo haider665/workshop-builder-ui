@@ -1,5 +1,6 @@
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -28,7 +29,7 @@ import {
   Public,
   ReceiptLong,
 } from '@mui/icons-material'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMockProcurementStore } from '../../store/mockProcurementStore'
 import { workshopApi } from '../../services/workshopApi'
@@ -60,9 +61,16 @@ type StockSnapshot = {
 
 type PartStockEntry = {
   partId: string
+  partNumber: string
+  partName: string
   stockQuantity: number
   stockStatus?: string
   defaultSellPrice: number
+}
+
+type PartCatalogOption = PartStockEntry & {
+  label: string
+  searchText: string
 }
 
 const normalizePartNumber = (value?: string | null) => (value || '').trim().toLocaleUpperCase()
@@ -72,6 +80,8 @@ function buildPartStockCatalog(parts: CWPart[]) {
   for (const part of parts) {
     const entry: PartStockEntry = {
       partId: part.id,
+      partNumber: part.partNumber,
+      partName: part.name || part.itemName || part.partNumber,
       stockQuantity: Number(part.stockCount ?? 0),
       stockStatus: part.stockStatus,
       defaultSellPrice: Number(part.defaultSellPrice ?? 0),
@@ -135,7 +145,7 @@ function inventoryPriceChip(price: number) {
   return (
     <Chip
       size="small"
-      label={`Inventory price · ৳${price.toLocaleString()}`}
+      label={`MRP · ৳${price.toLocaleString()}`}
       sx={{
         fontWeight: 700,
         fontSize: '0.68rem',
@@ -217,6 +227,30 @@ function LineItemRow({
   const stockItem = resolveStockItem(item, activePartNumber, partStockCatalog, partCatalogLoaded)
   const inventoryPrice = Number(matchedPartStock?.defaultSellPrice ?? 0)
   const counterStockAvailable = hasCounterStock(stockItem)
+  const partOptions = useMemo(() => {
+    const seen = new Set<string>()
+    const options: PartCatalogOption[] = []
+    for (const entry of Object.values(partStockCatalog)) {
+      if (seen.has(entry.partId)) continue
+      seen.add(entry.partId)
+      options.push({
+        ...entry,
+        label: `${entry.partNumber} · ${entry.partName}`,
+        searchText: `${entry.partNumber} ${entry.partName}`.toUpperCase(),
+      })
+    }
+    return options.sort((left, right) => left.partNumber.localeCompare(right.partNumber))
+  }, [partStockCatalog])
+  const selectedPartOption = matchedPartStock
+    ? partOptions.find((option) => option.partId === matchedPartStock.partId) ?? null
+    : null
+  const partNumberInvalid = partCatalogLoaded && !matchedPartStock
+  const partNumberHelper = !partNumber.trim()
+    ? 'Part number is required'
+    : partNumberInvalid
+      ? 'Select a valid part number from the catalog'
+      : 'Search or select from the parts catalog'
+  const canSubmitPart = Boolean(partCatalogLoaded && matchedPartStock)
 
   useEffect(() => {
     if (item.completed || !partCatalogLoaded || !partNumber.trim()) return
@@ -224,16 +258,15 @@ function LineItemRow({
   }, [inventoryPrice, item.completed, partCatalogLoaded, partNumber])
 
   const save = async (details: TriageDetails) => {
-    if (!onSave) return
+    if (!onSave || !matchedPartStock) return
     setSaving(true)
     try {
       await onSave({
         ...details,
         partName: partName.trim(),
-        partNumber: partNumber.trim() || undefined,
-        ...(details.disposition === 'in_stock'
-          ? { partId: matchedPartStock?.partId, price }
-          : {}),
+        partNumber: matchedPartStock.partNumber,
+        partId: matchedPartStock.partId,
+        ...(details.disposition === 'in_stock' ? { price } : {}),
       })
     } finally {
       setSaving(false)
@@ -340,13 +373,54 @@ function LineItemRow({
     >
       <Stack spacing={2}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: 'flex-start' }}>
-          <TextField
+          <Autocomplete
+            freeSolo
             size="small"
-            label="Part Number (optional)"
-            value={partNumber}
-            onChange={(e) => setPartNumber(e.target.value)}
-            placeholder="e.g. BRK-PAD-F-2847"
-            sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }}
+            options={partOptions}
+            value={selectedPartOption}
+            inputValue={partNumber}
+            disabled={saving || !partCatalogLoaded}
+            onChange={(_, value) => {
+              if (typeof value === 'string') {
+                setPartNumber(value)
+                return
+              }
+              if (value) {
+                setPartNumber(value.partNumber)
+                setPartName((current) => current.trim() ? current : value.partName)
+              } else {
+                setPartNumber('')
+              }
+            }}
+            onInputChange={(_, value) => setPartNumber(value)}
+            getOptionLabel={(option) => typeof option === 'string' ? option : option.partNumber}
+            filterOptions={(options, state) => {
+              const needle = state.inputValue.trim().toUpperCase()
+              if (!needle) return options.slice(0, 50)
+              return options.filter((option) => option.searchText.includes(needle)).slice(0, 50)
+            }}
+            renderOption={(props, option) => {
+              const { key, ...optionProps } = props
+              return (
+                <Box component="li" key={key} {...optionProps}>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontWeight: 700, fontSize: '0.8rem' }}>{option.partNumber}</Typography>
+                    <Typography noWrap sx={{ fontSize: '0.72rem', color: colors.slate[500] }}>{option.partName}</Typography>
+                  </Box>
+                </Box>
+              )
+            }}
+            noOptionsText={partCatalogLoaded ? 'No matching part number' : 'Loading part catalog…'}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Part Number"
+                required
+                error={Boolean(partNumber.trim()) && partNumberInvalid}
+                helperText={partNumberHelper}
+              />
+            )}
+            sx={{ flex: 1, minWidth: 240, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }}
           />
           <TextField
             size="small"
@@ -364,6 +438,7 @@ function LineItemRow({
             disabled={
               saving
               || !partName.trim()
+              || !canSubmitPart
               || (selectedDisposition === 'in_stock' && (!counterStockAvailable || !price || price <= 0))
             }
             onClick={() => void save({ disposition: selectedDisposition })}
@@ -452,7 +527,7 @@ function LineItemRow({
               helperText={!counterStockAvailable
                 ? `No counter stock (${counterStockCount(stockItem)} available); use a vendor option`
                 : matchedPartStock
-                  ? 'Defaulted from inventory price; edit before saving if needed'
+                  ? 'Defaulted from MRP; edit before saving if needed'
                   : 'Used on the customer quotation for this stock part'}
               sx={{ maxWidth: 240, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }}
             />
@@ -460,7 +535,7 @@ function LineItemRow({
               variant="contained"
               size="small"
               startIcon={<Inventory />}
-              disabled={saving || !partName.trim() || !counterStockAvailable || !price || price <= 0}
+              disabled={saving || !partName.trim() || !canSubmitPart || !counterStockAvailable || !price || price <= 0}
               onClick={() => void save({ disposition: 'in_stock' })}
               sx={{
                 alignSelf: 'flex-start',
@@ -515,7 +590,7 @@ function LineItemRow({
               variant="contained"
               size="small"
               startIcon={<LocalShipping />}
-              disabled={saving || !partName.trim() || !localVendorName.trim() || !localPrice}
+              disabled={saving || !partName.trim() || !canSubmitPart || !localVendorName.trim() || !localPrice}
               onClick={() => {
                 void save({
                   disposition: 'local_vendor',
@@ -554,7 +629,7 @@ function LineItemRow({
               variant="contained"
               size="small"
               startIcon={<Public />}
-              disabled={saving || !partName.trim() || !foreignNote.trim()}
+              disabled={saving || !partName.trim() || !canSubmitPart || !foreignNote.trim()}
               onClick={() => {
                 void save({
                   disposition: 'foreign_vendor',
