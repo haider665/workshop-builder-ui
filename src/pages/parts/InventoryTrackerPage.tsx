@@ -204,7 +204,9 @@ export function InventoryTrackerPage() {
   const [requisitionParts, setRequisitionParts] = useState<CWPart[]>([])
   const [requisitionPartsLoading, setRequisitionPartsLoading] = useState(false)
   const [requisitionPartsError, setRequisitionPartsError] = useState<string | null>(null)
+  const [requisitionPartSearch, setRequisitionPartSearch] = useState('')
   const requisitionPartsRequest = useRef(0)
+  const requisitionPartSearchTimer = useRef<number | null>(null)
 
   const [search, setSearch] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -243,34 +245,46 @@ export function InventoryTrackerPage() {
     [requisitionParts],
   )
 
-  const loadRequisitionParts = useCallback(async () => {
+  const loadRequisitionParts = useCallback(async (searchTerm = '') => {
     const request = ++requisitionPartsRequest.current
     setRequisitionPartsLoading(true)
     setRequisitionPartsError(null)
     try {
-      const pageSize = 100
-      const first = await workshopApi.listParts({ status: 'Active', page: 1, pageSize })
+      const response = await workshopApi.listParts({
+        status: 'Active',
+        search: searchTerm.trim() || undefined,
+        page: 1,
+        pageSize: 100,
+      })
       if (request !== requisitionPartsRequest.current) return
-      setRequisitionParts(first.data)
-      setRequisitionPartsLoading(false)
-      const pageCount = Math.ceil((first.meta.total ?? first.data.length) / pageSize)
-      for (let page = 2; page <= pageCount; page += 1) {
-        const response = await workshopApi.listParts({ status: 'Active', page, pageSize })
-        if (request !== requisitionPartsRequest.current) return
-        setRequisitionParts((current) => {
-          const seen = new Set(current.map((part) => part.id))
-          return [...current, ...response.data.filter((part) => !seen.has(part.id))]
-        })
-      }
+      setRequisitionParts(response.data)
     } catch (err) {
       if (request !== requisitionPartsRequest.current) return
       setRequisitionPartsError(err instanceof Error ? err.message : 'Could not load parts catalog.')
-      setRequisitionPartsLoading(false)
+    } finally {
+      if (request === requisitionPartsRequest.current) setRequisitionPartsLoading(false)
     }
   }, [])
 
+  function scheduleRequisitionPartSearch(value: string) {
+    setRequisitionPartSearch(value)
+    if (requisitionPartSearchTimer.current != null) {
+      window.clearTimeout(requisitionPartSearchTimer.current)
+    }
+    requisitionPartSearchTimer.current = window.setTimeout(() => {
+      void loadRequisitionParts(value)
+    }, 300)
+  }
+
   useEffect(() => {
-    if (requisitionOpen) void loadRequisitionParts()
+    if (!requisitionOpen) return
+    setRequisitionPartSearch('')
+    void loadRequisitionParts('')
+    return () => {
+      if (requisitionPartSearchTimer.current != null) {
+        window.clearTimeout(requisitionPartSearchTimer.current)
+      }
+    }
   }, [loadRequisitionParts, requisitionOpen])
 
   const formatMoney = (value?: number) =>
@@ -1113,7 +1127,7 @@ export function InventoryTrackerPage() {
           {requisitionPartsError ? (
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
               <Typography sx={{ color: colors.status.error, fontSize: '0.85rem' }}>{requisitionPartsError}</Typography>
-              <Button size="small" onClick={() => void loadRequisitionParts()}>Retry</Button>
+              <Button size="small" onClick={() => void loadRequisitionParts(requisitionPartSearch)}>Retry</Button>
             </Stack>
           ) : null}
           <TextField
@@ -1156,6 +1170,10 @@ export function InventoryTrackerPage() {
                       label: option?.label ?? '',
                       quantity: line.quantity || (option ? '1' : ''),
                     })}
+                    onInputChange={(_, value, reason) => {
+                      if (reason === 'input') scheduleRequisitionPartSearch(value)
+                    }}
+                    filterOptions={(options) => options}
                     getOptionLabel={(option) => option.label}
                     isOptionEqualToValue={(option, value) => (
                       option.key === value.key ||

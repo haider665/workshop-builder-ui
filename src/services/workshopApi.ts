@@ -2092,6 +2092,13 @@ export const workshopApi = {
   async getAppointmentActivityReport(params: { fromDate?: string; toDate?: string; search?: string; page?: number; pageSize?: number } = {}): Promise<{ data: Array<Record<string, unknown>>; meta: { page: number; pageSize: number; total: number }; summary: Record<string, unknown> }> {
     return request(`/api/method/workshop.api.reports.appointment_activity_report${buildQuery(params)}`)
   },
+  async getEmployeeWorkloadReport(params: { fromDate?: string; toDate?: string; search?: string; page?: number; pageSize?: number } = {}): Promise<{ data: Array<Record<string, unknown>>; meta: { page: number; pageSize: number; total: number }; summary: Record<string, unknown> }> {
+    return request(`/api/method/workshop.api.reports.employee_workload_report${buildQuery(params)}`)
+  },
+
+  async getEmployeeWorkloadDetail(params: { employeeId?: string; userId?: string; fromDate?: string; toDate?: string } = {}): Promise<{ employee: Record<string, unknown>; journey: Array<Record<string, unknown>>; summary: Record<string, unknown> }> {
+    return request(`/api/method/workshop.api.reports.employee_workload_detail${buildQuery(params)}`)
+  },
 
   /** Official server-rendered PDF, preserving the authenticated company context. */
   reportPrintUrl(report: 'overview' | 'sales' | 'satisfaction' | 'people' | 'appointments' | 'audit', params: { fromDate?: string; toDate?: string } = {}): string {
