@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  IconButton,
   InputAdornment,
   MenuItem,
   Stack,
@@ -19,18 +20,19 @@ import {
   AddShoppingCart,
   CalendarToday,
   CloudUpload,
+  Delete,
   Edit,
   FilterList,
   Inventory,
   Print,
   Search,
 } from '@mui/icons-material'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DataTable } from '../../components/DataTable'
 import { FormDialog } from '../../components/FormDialog'
 import type { Column } from '../../components/DataTable'
 import { workshopApi } from '../../services/workshopApi'
-import type { CWPartStatus } from '../../types/cw'
+import type { CWPart, CWPartStatus } from '../../types/cw'
 import type { AdjustStockInput, InventoryDetailResponse, InventoryPosition, StockRequisitionInput, UpdateInventoryInput } from '../../types/inventoryWorkflow'
 import { colors, pageLayout, shadows, radii } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
@@ -91,6 +93,38 @@ type StockDraft = {
   piNo: string
   challanNo: string
   files: File[]
+}
+
+type RequisitionPartOption = {
+  key: string
+  partId?: string
+  itemCode: string
+  label: string
+  partNumber: string
+  itemName: string
+}
+
+type RequisitionLineDraft = {
+  key: string
+  partId?: string
+  itemCode?: string
+  label: string
+  quantity: string
+}
+
+type RequisitionDraft = {
+  lines: RequisitionLineDraft[]
+  warehouseId: string
+  requiredBy: string
+  reason: string
+}
+
+function newRequisitionLine(): RequisitionLineDraft {
+  return { key: crypto.randomUUID(), label: '', quantity: '' }
+}
+
+function emptyRequisitionDraft(): RequisitionDraft {
+  return { lines: [newRequisitionLine()], warehouseId: '', requiredBy: '', reason: '' }
 }
 
 function emptyDraft(): PartDraft {
@@ -166,7 +200,11 @@ export function InventoryTrackerPage() {
   const [stockDraft, setStockDraft] = useState<StockDraft>({ quantity: '', valuationRate: '', postingDate: '', reason: '', grnNo: '', poNo: '', piNo: '', challanNo: '', files: [] })
   const [requisitionOpen, setRequisitionOpen] = useState(false)
   const [requisitionSaving, setRequisitionSaving] = useState(false)
-  const [requisitionDraft, setRequisitionDraft] = useState<{ position: InventoryPosition | null; quantity: string; requiredBy: string; reason: string }>({ position: null, quantity: '', requiredBy: '', reason: '' })
+  const [requisitionDraft, setRequisitionDraft] = useState<RequisitionDraft>(emptyRequisitionDraft)
+  const [requisitionParts, setRequisitionParts] = useState<CWPart[]>([])
+  const [requisitionPartsLoading, setRequisitionPartsLoading] = useState(false)
+  const [requisitionPartsError, setRequisitionPartsError] = useState<string | null>(null)
+  const requisitionPartsRequest = useRef(0)
 
   const [search, setSearch] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -186,6 +224,54 @@ export function InventoryTrackerPage() {
     () => [...new Set(vehicles.map((v) => v.modelVariant || v.model).filter(Boolean) as string[]), 'Universal'],
     [vehicles],
   )
+
+  const requisitionPartOptions = useMemo<RequisitionPartOption[]>(
+    () => requisitionParts
+      .map((part) => {
+        const itemCode = part.itemId || part.partNumber
+        return {
+          key: part.id,
+          partId: part.id,
+          itemCode,
+          label: `${part.partNumber} · ${part.name}`,
+          partNumber: part.partNumber,
+          itemName: part.name,
+        }
+      })
+      .filter((option) => option.itemCode)
+      .sort((left, right) => left.label.localeCompare(right.label)),
+    [requisitionParts],
+  )
+
+  const loadRequisitionParts = useCallback(async () => {
+    const request = ++requisitionPartsRequest.current
+    setRequisitionPartsLoading(true)
+    setRequisitionPartsError(null)
+    try {
+      const pageSize = 100
+      const first = await workshopApi.listParts({ status: 'Active', page: 1, pageSize })
+      if (request !== requisitionPartsRequest.current) return
+      setRequisitionParts(first.data)
+      setRequisitionPartsLoading(false)
+      const pageCount = Math.ceil((first.meta.total ?? first.data.length) / pageSize)
+      for (let page = 2; page <= pageCount; page += 1) {
+        const response = await workshopApi.listParts({ status: 'Active', page, pageSize })
+        if (request !== requisitionPartsRequest.current) return
+        setRequisitionParts((current) => {
+          const seen = new Set(current.map((part) => part.id))
+          return [...current, ...response.data.filter((part) => !seen.has(part.id))]
+        })
+      }
+    } catch (err) {
+      if (request !== requisitionPartsRequest.current) return
+      setRequisitionPartsError(err instanceof Error ? err.message : 'Could not load parts catalog.')
+      setRequisitionPartsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (requisitionOpen) void loadRequisitionParts()
+  }, [loadRequisitionParts, requisitionOpen])
 
   const formatMoney = (value?: number) =>
     value != null ? `৳${value.toLocaleString('en-IN')}` : '—'
@@ -386,12 +472,66 @@ export function InventoryTrackerPage() {
     }
   }
 
+  function openRequisition(position?: InventoryPosition) {
+    const defaultWarehouse = position?.warehouseId
+      || selectedWarehouse
+      || warehouses.find((warehouse) => warehouse.name.toLowerCase().includes('stores'))?.id
+      || warehouses[0]?.id
+      || ''
+    const line = position
+      ? {
+          key: crypto.randomUUID(),
+          partId: position.partId || undefined,
+          itemCode: position.itemCode,
+          label: `${position.partNumber ?? position.itemCode} · ${position.itemName}`,
+          quantity: String(Math.max((position.reorderLevel || 0) - position.available, 1)),
+        }
+      : newRequisitionLine()
+    setRequisitionDraft({
+      lines: [line],
+      warehouseId: defaultWarehouse,
+      requiredBy: '',
+      reason: '',
+    })
+    setError(null)
+    setRequisitionOpen(true)
+  }
+
+  function updateRequisitionLine(key: string, patch: Partial<RequisitionLineDraft>) {
+    setRequisitionDraft((current) => ({
+      ...current,
+      lines: current.lines.map((line) => line.key === key ? { ...line, ...patch } : line),
+    }))
+  }
+
+  function addRequisitionLine() {
+    setRequisitionDraft((current) => ({
+      ...current,
+      lines: current.lines.length >= 25 ? current.lines : [...current.lines, newRequisitionLine()],
+    }))
+  }
+
+  function removeRequisitionLine(key: string) {
+    setRequisitionDraft((current) => ({
+      ...current,
+      lines: current.lines.length <= 1 ? current.lines : current.lines.filter((line) => line.key !== key),
+    }))
+  }
+
   async function submitStockRequisition() {
-    const position = requisitionDraft.position
-    const quantity = Number(requisitionDraft.quantity)
-    if (!position || !requisitionDraft.reason.trim()) return
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      setError('Requisition quantity must be greater than zero.')
+    const lines = requisitionDraft.lines.filter(
+      (line) => Boolean(line.partId || line.itemCode) && Number(line.quantity) > 0,
+    )
+    if (!requisitionDraft.reason.trim()) {
+      setError('A reason is required for a stock requisition.')
+      return
+    }
+    if (!requisitionDraft.warehouseId) {
+      setError('Select a warehouse for the requisition.')
+      return
+    }
+    if (!lines.length) {
+      setError('Add at least one part with a quantity greater than zero.')
       return
     }
     setRequisitionSaving(true)
@@ -399,16 +539,23 @@ export function InventoryTrackerPage() {
     try {
       const payload: StockRequisitionInput = {
         company: selectedCompanyId || undefined,
-        partId: position.partId || undefined,
-        itemCode: position.partId ? undefined : position.itemCode,
-        warehouseId: position.warehouseId,
-        quantity,
+        warehouseId: requisitionDraft.warehouseId,
         reason: requisitionDraft.reason.trim(),
+        items: lines.map((line) => ({
+          partId: line.partId,
+          itemCode: line.partId ? undefined : line.itemCode,
+          warehouseId: requisitionDraft.warehouseId,
+          quantity: Number(line.quantity),
+          ...(requisitionDraft.requiredBy ? { requiredBy: requisitionDraft.requiredBy } : {}),
+        })),
       }
-      if (requisitionDraft.requiredBy) payload.requiredBy = requisitionDraft.requiredBy
       const response = await workshopApi.createStockRequisition(payload)
       setRequisitionOpen(false)
-      toast.success(`Requisition ${response.materialRequestId} submitted to the procurement pipeline.`)
+      toast.success(
+        response.items.length > 1
+          ? `Requisition ${response.materialRequestId} submitted with ${response.items.length} parts to the procurement pipeline.`
+          : `Requisition ${response.materialRequestId} submitted to the procurement pipeline.`,
+      )
       await loadPositions()
       if (detailOpen && activePosition) {
         await loadDetail(activePosition)
@@ -561,6 +708,16 @@ export function InventoryTrackerPage() {
             </Typography>
           </Box>
           <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap' }}>
+            {canCreateRequisition ? (
+              <Button
+                variant="outlined"
+                startIcon={<AddShoppingCart />}
+                onClick={() => openRequisition()}
+                sx={{ borderColor: colors.border.strong, color: colors.slate[800], fontWeight: 600, borderRadius: '10px', px: 2.5 }}
+              >
+                Create Requisition
+              </Button>
+            ) : null}
             <Button variant="contained" startIcon={<Add />} onClick={openCreate} sx={btnSx}>
               + Add a Part
             </Button>
@@ -941,41 +1098,122 @@ export function InventoryTrackerPage() {
           submitLabel={requisitionSaving ? 'Submitting…' : 'Send to Procurement'}
           submitDisabled={
             requisitionSaving ||
-            !requisitionDraft.position ||
+            !requisitionDraft.warehouseId ||
             !requisitionDraft.reason.trim() ||
-            Number(requisitionDraft.quantity) <= 0
+            !requisitionDraft.lines.some((line) => (line.partId || line.itemCode) && Number(line.quantity) > 0)
           }
+          maxWidth="md"
         >
-          {requisitionDraft.position ? (
-            <Box sx={{ p: 1.5, borderRadius: radii.sm, bgcolor: colors.slate[50], border: `1px solid ${colors.border.subtle}` }}>
-              <Typography sx={{ fontSize: '0.85rem', fontWeight: 700, color: colors.slate[800] }}>
-                {requisitionDraft.position.partNumber ?? requisitionDraft.position.itemCode} · {requisitionDraft.position.itemName}
-              </Typography>
-              <Typography sx={{ fontSize: '0.72rem', color: colors.slate[500] }}>
-                {requisitionDraft.position.warehouseName} · available {requisitionDraft.position.available} · reorder at {requisitionDraft.position.reorderLevel}
-              </Typography>
-            </Box>
+          {error ? (
+            <Typography sx={{ color: colors.status.error, fontSize: '0.85rem' }}>{error}</Typography>
+          ) : null}
+          <Typography sx={{ fontSize: '0.85rem', color: colors.slate[500] }}>
+            Add the parts to replenish. All lines are submitted as one Material Request and enter the procurement pipeline together.
+          </Typography>
+          {requisitionPartsError ? (
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <Typography sx={{ color: colors.status.error, fontSize: '0.85rem' }}>{requisitionPartsError}</Typography>
+              <Button size="small" onClick={() => void loadRequisitionParts()}>Retry</Button>
+            </Stack>
           ) : null}
           <TextField
-            label="Quantity"
-            type="number"
-            value={requisitionDraft.quantity}
-            onChange={(event) => setRequisitionDraft((current) => ({ ...current, quantity: event.target.value }))}
-            helperText={
-              requisitionDraft.position
-                ? `Available ${requisitionDraft.position.available} · reorder level ${requisitionDraft.position.reorderLevel}`
-                : 'Open a part and click Create Requisition.'
-            }
+            select
+            label="Warehouse"
+            value={requisitionDraft.warehouseId}
+            onChange={(event) => setRequisitionDraft((current) => ({ ...current, warehouseId: event.target.value }))}
             required
             fullWidth
-          />
+          >
+            {warehouses.map((warehouse) => (
+              <MenuItem key={warehouse.id} value={warehouse.id}>{warehouse.name}</MenuItem>
+            ))}
+          </TextField>
+          <Stack spacing={1.5}>
+            {requisitionDraft.lines.map((line, index) => {
+              const selectedOption = requisitionPartOptions.find(
+                (option) => (line.partId && option.partId === line.partId) || (!line.partId && option.itemCode === line.itemCode),
+              ) ?? (line.label
+                ? {
+                    key: line.key,
+                    partId: line.partId,
+                    itemCode: line.itemCode ?? '',
+                    label: line.label,
+                    partNumber: line.itemCode ?? line.label,
+                    itemName: line.label,
+                  }
+                : null)
+              return (
+                <Stack key={line.key} direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'flex-start' } }}>
+                  <Autocomplete
+                    options={requisitionPartOptions}
+                    value={selectedOption}
+                    loading={requisitionPartsLoading}
+                    loadingText="Loading parts…"
+                    noOptionsText="No active parts found"
+                    onChange={(_, option) => updateRequisitionLine(line.key, {
+                      partId: option?.partId,
+                      itemCode: option?.itemCode,
+                      label: option?.label ?? '',
+                      quantity: line.quantity || (option ? '1' : ''),
+                    })}
+                    getOptionLabel={(option) => option.label}
+                    isOptionEqualToValue={(option, value) => (
+                      option.key === value.key ||
+                      Boolean(option.partId && value.partId && option.partId === value.partId) ||
+                      Boolean(!option.partId && !value.partId && option.itemCode === value.itemCode)
+                    )}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        label={`Part ${index + 1}`}
+                        placeholder="Search part number or name"
+                        required
+                      />
+                    )}
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    label="Quantity"
+                    type="number"
+                    value={line.quantity}
+                    onChange={(event) => updateRequisitionLine(line.key, { quantity: event.target.value })}
+                    required
+                    sx={{ width: { xs: '100%', sm: 130 } }}
+                  />
+                  <IconButton
+                    aria-label="Remove part"
+                    onClick={() => removeRequisitionLine(line.key)}
+                    disabled={requisitionDraft.lines.length <= 1}
+                    sx={{ mt: { sm: 0.5 } }}
+                  >
+                    <Delete />
+                  </IconButton>
+                </Stack>
+              )
+            })}
+          </Stack>
+          <Box>
+            <Button
+              startIcon={<Add />}
+              onClick={addRequisitionLine}
+              disabled={requisitionDraft.lines.length >= 25}
+              sx={{ fontWeight: 600 }}
+            >
+              Add another part
+            </Button>
+            {requisitionDraft.lines.length >= 25 ? (
+              <Typography sx={{ fontSize: '0.75rem', color: colors.slate[500] }}>
+                A requisition can contain up to 25 parts.
+              </Typography>
+            ) : null}
+          </Box>
           <TextField
             label="Required by"
             type="date"
             value={requisitionDraft.requiredBy}
             onChange={(event) => setRequisitionDraft((current) => ({ ...current, requiredBy: event.target.value }))}
             slotProps={{ inputLabel: { shrink: true } }}
-            helperText="Leave blank to use today's date."
+            helperText="Applies to every line. Leave blank to use today's date."
             fullWidth
           />
           <TextField
@@ -1234,16 +1472,7 @@ export function InventoryTrackerPage() {
               <Button
                 variant="outlined"
                 startIcon={<AddShoppingCart />}
-                onClick={() => {
-                  const position = detail.position
-                  setRequisitionDraft({
-                    position,
-                    quantity: Math.max(position.reorderLevel - position.available, 1).toString(),
-                    requiredBy: '',
-                    reason: '',
-                  })
-                  setRequisitionOpen(true)
-                }}
+                onClick={() => detail.position && openRequisition(detail.position)}
                 sx={{ fontWeight: 600, borderRadius: '10px', px: 2.5 }}
               >
                 Create Requisition

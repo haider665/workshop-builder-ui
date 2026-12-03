@@ -135,14 +135,23 @@ export interface AdjustStockInput {
   attachmentFileIds?: string[]
 }
 
-export interface StockRequisitionInput {
-  company?: string
+export interface StockRequisitionLineInput {
   partId?: string
   itemCode?: string
   warehouseId: string
   quantity: number
   requiredBy?: string
+}
+
+export interface StockRequisitionInput {
+  company?: string
+  partId?: string
+  itemCode?: string
+  warehouseId: string
+  quantity?: number
+  requiredBy?: string
   reason: string
+  items?: StockRequisitionLineInput[]
 }
 
 export interface StockRequisitionItem {
