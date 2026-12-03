@@ -20,7 +20,6 @@ import {
 } from '@mui/material'
 import { Download, FilterList, Search } from '@mui/icons-material'
 import { useEffect, useState, useMemo } from 'react'
-import * as XLSX from 'xlsx'
 import { Children, cloneElement, isValidElement } from 'react'
 import type { ReactNode } from 'react'
 import { colors, shadows, radii, motion } from '../theme/tokens'
@@ -229,7 +228,8 @@ export function DataTable<T>({
 
   const exportRows = () => sortedRows.map((row) => Object.fromEntries(columns.map((column) => [column.header, column.exportValue?.(row) ?? column.searchValue?.(row) ?? column.sortValue?.(row) ?? ((row as Record<string, unknown>)[column.key]) ?? ''])))
 
-  function exportExcel() {
+  async function exportExcel() {
+    const XLSX = await import('xlsx')
     const sheet = XLSX.utils.json_to_sheet(exportRows())
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, sheet, 'Records')

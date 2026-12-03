@@ -40,7 +40,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { SectionCard } from '../../components/SectionCard'
 import { useCwStore, buildDefaultInspectionChecks } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
 import { WorkflowTimeline } from '../../components/WorkflowTimeline'
 import { VehicleInfoBanner } from '../../components/VehicleInfoBanner'
 import { RequestMasterDataButton } from '../../components/RequestMasterDataButton'
@@ -88,10 +88,13 @@ export function SAAppointmentDetailPage() {
   const toast = useToast()
   const { appointmentId } = useParams<{ appointmentId: string }>()
   useBackendData()
+  const usersLoading = useCollectionLoading('users')
+  const concernsLoading = useCollectionLoading('concerns')
+  const servicesLoading = useCollectionLoading('services')
   const navigate = useNavigate()
 
   const appointments = useCwStore((s) => s.appointments)
-  const hydrationStatus = useCwStore((s) => s.hydrationStatus)
+  const appointmentsLoading = useCollectionLoading('appointments')
   const vehicles = useCwStore((s) => s.vehicles)
   const customers = useCwStore((s) => s.customers)
   const users = useCwStore((s) => s.users)
@@ -287,7 +290,7 @@ export function SAAppointmentDetailPage() {
   }
 
   if (!appt) {
-    if (hydrationStatus !== 'ready') return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
+    if (appointmentsLoading) return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Alert severity="error">Appointment not found.</Alert>
@@ -656,6 +659,8 @@ export function SAAppointmentDetailPage() {
               <Autocomplete
                 size="small"
                 options={activeConcerns.filter((c) => !concernShopFilter || concernShopId(c.id) === concernShopFilter)}
+                loading={concernsLoading}
+                loadingText="Loading concerns…"
                 getOptionLabel={(o) => `${o.name} (${o.processTimeMins ?? '?'} mins)`}
                 value={activeConcerns.find((c) => c.id === addConcernId) ?? null}
                 onChange={(_, val) => setAddConcernId(val?.id ?? '')}
@@ -721,6 +726,8 @@ export function SAAppointmentDetailPage() {
                 <Autocomplete
                   size="small"
                   options={activeServices.filter((s) => s.shopId === serviceShopFilter)}
+                  loading={servicesLoading}
+                  loadingText="Loading services…"
                   getOptionLabel={(o) => `${o.description} (${o.code}) — ${o.processTimeMins}m`}
                   value={activeServices.find((s) => s.id === addServiceId) ?? null}
                   onChange={(_, val) => setAddServiceId(val?.id ?? '')}
@@ -875,6 +882,7 @@ export function SAAppointmentDetailPage() {
             </Typography>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
               <PresenceAutocomplete label="QC Inspector" users={activeQCUsers} value={selectedQCUserId}
+                loading={usersLoading}
                 onChange={setSelectedQCUserId} sx={{ minWidth: 250, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }} />
               <Button
                 variant="contained" color="info"

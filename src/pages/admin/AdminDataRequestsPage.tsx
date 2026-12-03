@@ -33,13 +33,14 @@ export function AdminDataRequestsPage() {
   const [masterFieldValues, setMasterFieldValues] = useState<Record<string, unknown>>({})
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([])
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [status, setStatus] = useState<RequestStatus>('Pending')
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const [result, categoryResult] = await Promise.all([
-        workshopApi.listMasterDataRequests({ status: status === 'All' ? undefined : status, search: search.trim() || undefined, pageSize: 100 }),
+        workshopApi.listMasterDataRequests({ status: status === 'All' ? undefined : status, search: debouncedSearch.trim() || undefined, pageSize: 100 }),
         workshopApi.listConcernCategories({ status: 'Active', pageSize: 100 }),
       ])
       setRows(result.data)
@@ -47,7 +48,12 @@ export function AdminDataRequestsPage() {
     }
     catch (error) { toast.error(error, 'Could not load data requests.') }
     finally { setLoading(false) }
-  }, [status, toast, search])
+  }, [status, toast, debouncedSearch])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300)
+    return () => window.clearTimeout(timer)
+  }, [search])
 
   useEffect(() => { void load() }, [load])
 

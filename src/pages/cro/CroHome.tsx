@@ -37,7 +37,6 @@ import { useCREData } from '../../hooks/useCREData'
 import { matchesSearch } from '../../utils/search'
 import { colors, radii, shadows } from '../../theme/tokens'
 import { NewAppointmentPage } from './NewAppointmentPage'
-import * as XLSX from 'xlsx'
 
 /* ─────────────────────── Helpers ─────────────────────────── */
 
@@ -368,7 +367,7 @@ export function CroHome() {
     return list
   }, [appointments, vehicles, customers, searchQuery, exportFrom, exportTo])
 
-  function exportDailyClientVisit() {
+  async function exportDailyClientVisit() {
     if (!exportFrom || !exportTo) { window.dispatchEvent(new CustomEvent('cw:api-error-toast', { detail: { message: 'Select both From date and To date before exporting.' } })); return }
     if (exportFrom > exportTo) { window.dispatchEvent(new CustomEvent('cw:api-error-toast', { detail: { message: 'From date cannot be after To date.' } })); return }
     const rows = allAppointmentsSorted.map((a, index) => {
@@ -392,6 +391,7 @@ export function CroHome() {
         'Source of Client': a.gateEntryId ? 'WALK IN' : 'BOOKED',
       }
     })
+    const XLSX = await import('xlsx')
     const sheet = XLSX.utils.json_to_sheet(rows)
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, sheet, 'Daily Client Visit')

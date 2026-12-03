@@ -8,6 +8,8 @@ type PresenceAutocompleteProps = {
   value: string
   onChange: (id: string) => void
   disabled?: boolean
+  loading?: boolean
+  loadingText?: string
   sx?: SxProps<Theme>
   roleNames?: Map<string, string>
 }
@@ -20,13 +22,15 @@ type PresenceMultiAutocompleteProps = Omit<PresenceAutocompleteProps, 'value' | 
 /** Searchable assignee picker shared by every workshop role. Presence is
  * refreshed by RealtimeNotifications and is deliberately shown in the list,
  * not used as a hard filter (offline users can still be scheduled). */
-export function PresenceAutocomplete({ label, users, value, onChange, disabled, sx, roleNames }: PresenceAutocompleteProps) {
+export function PresenceAutocomplete({ label, users, value, onChange, disabled, loading, loadingText, sx, roleNames }: PresenceAutocompleteProps) {
   const selected = users.find((user) => user.id === value) ?? null
   return (
     <Autocomplete<CWUser>
       fullWidth
       size="small"
       disabled={disabled}
+      loading={loading}
+      loadingText={loadingText ?? 'Loading people…'}
       options={users}
       value={selected}
       onOpen={() => window.dispatchEvent(new CustomEvent('cw:presence-refresh'))}
@@ -56,7 +60,7 @@ export function PresenceAutocomplete({ label, users, value, onChange, disabled, 
   )
 }
 
-export function PresenceMultiAutocomplete({ label, users, value, onChange, disabled, sx }: PresenceMultiAutocompleteProps) {
+export function PresenceMultiAutocomplete({ label, users, value, onChange, disabled, loading, loadingText, sx }: PresenceMultiAutocompleteProps) {
   const selected = users.filter((user) => value.includes(user.id))
   return (
     <Autocomplete<CWUser, true, false, false>
@@ -64,6 +68,8 @@ export function PresenceMultiAutocomplete({ label, users, value, onChange, disab
       fullWidth
       size="small"
       disabled={disabled}
+      loading={loading}
+      loadingText={loadingText ?? 'Loading people…'}
       options={users}
       value={selected}
       onOpen={() => window.dispatchEvent(new CustomEvent('cw:presence-refresh'))}

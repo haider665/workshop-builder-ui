@@ -23,6 +23,8 @@ import { TaskAlt } from '@mui/icons-material'
 import { useEffect, useState, useMemo } from 'react'
 import { workshopApi } from '../../services/workshopApi'
 import { useCompanyStore } from '../../store/companyStore'
+import { useCwStore } from '../../store/cwStore'
+import { LoadingState } from '../../components/LoadingState'
 import { colors, radii } from '../../theme/tokens'
 import { tableSectionSx, headerCellSx, bodyCellSx, tableHeaderSx, tableHeaderIconSx, tableHeaderTitleSx } from '../../theme/tableStyles'
 import type { CustomerApprovalStatus, LivePartRequest, MockCustomerApproval } from '../../types/procurementWorkflow'
@@ -49,10 +51,13 @@ export function MockCustomerApprovalPage() {
   const [rejectDialog, setRejectDialog] = useState<MockCustomerApproval | null>(null)
   const [rejectNote, setRejectNote] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!selectedCompanyId) return
     let cancelled = false
+    setLoading(true)
     void workshopApi.listPartRequests({ page: 1, pageSize: 100 }).then(async (response) => {
       if (cancelled) return
       const rows = (response.data as LivePartRequest[]).filter(
@@ -60,14 +65,27 @@ export function MockCustomerApprovalPage() {
       )
       const appointmentIds = [...new Set(rows.map((row) => row.appointmentId))]
       const contexts = new Map<string, { customerName: string; customerPhone: string; vehicleName: string }>()
+      const store = useCwStore.getState()
+      const appointmentById = new Map(store.appointments.map((appointment) => [appointment.id, appointment]))
+      const customerById = new Map(store.customers.map((customer) => [customer.id, customer]))
+      const vehicleById = new Map(store.vehicles.map((vehicle) => [vehicle.id, vehicle]))
       await Promise.all(appointmentIds.map(async (appointmentId) => {
-        const appointment = await workshopApi.getAppointment(appointmentId).catch(() => null)
-        const [customer, vehicle] = appointment
-          ? await Promise.all([
-              appointment.customerId ? workshopApi.getCustomer(appointment.customerId).catch(() => null) : Promise.resolve(null),
-              appointment.vehicleId ? workshopApi.getVehicle(appointment.vehicleId).catch(() => null) : Promise.resolve(null),
-            ])
-          : [null, null]
+        const appointment = appointmentById.get(appointmentId)
+          ?? await workshopApi.getAppointment(appointmentId).catch(() => null)
+        const cachedCustomer = appointment ? customerById.get(appointment.customerId) : undefined
+        const cachedVehicle = appointment ? vehicleById.get(appointment.vehicleId) : undefined
+        const [customer, vehicle] = await Promise.all([
+          cachedCustomer
+            ? Promise.resolve(cachedCustomer)
+            : appointment?.customerId
+              ? workshopApi.getCustomer(appointment.customerId).catch(() => null)
+              : Promise.resolve(null),
+          cachedVehicle
+            ? Promise.resolve(cachedVehicle)
+            : appointment?.vehicleId
+              ? workshopApi.getVehicle(appointment.vehicleId).catch(() => null)
+              : Promise.resolve(null),
+        ])
         contexts.set(appointmentId, {
           customerName: customer?.fullName || 'Workshop customer',
           customerPhone: customer?.phone || '',
@@ -108,9 +126,15 @@ export function MockCustomerApprovalPage() {
           createdAt: row.createdAt,
         }
       })
-      if (!cancelled) setApprovals(mapped)
+      if (!cancelled) {
+        setApprovals(mapped)
+        setLoading(false)
+      }
     }).catch(() => {
-      if (!cancelled) setApprovals([])
+      if (!cancelled) {
+        setApprovals([])
+        setLoading(false)
+      }
     })
     return () => { cancelled = true }
   }, [selectedCompanyId, refreshKey])
@@ -121,6 +145,7 @@ export function MockCustomerApprovalPage() {
   )
 
   const handleApprove = async (approval: MockCustomerApproval) => {
+    setBusyId(approval.id)
     try {
       if (approval.customerQuotationId) {
         await workshopApi.setCustomerQuotationDecision(approval.customerQuotationId, 'Approved')
@@ -133,6 +158,8 @@ export function MockCustomerApprovalPage() {
     } catch (error) {
       setSnackError(true)
       setSnack(error instanceof Error ? error.message : 'Could not approve part request')
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -143,6 +170,7 @@ export function MockCustomerApprovalPage() {
       setSnack('A rejection note is required for a customer quotation.')
       return
     }
+    setBusyId(rejectDialog.id)
     try {
       if (rejectDialog.customerQuotationId) {
         await workshopApi.setCustomerQuotationDecision(rejectDialog.customerQuotationId, 'Rejected', rejectNote.trim())
@@ -160,6 +188,8 @@ export function MockCustomerApprovalPage() {
     } catch (error) {
       setSnackError(true)
       setSnack(error instanceof Error ? error.message : 'Could not reject part request')
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -240,7 +270,9 @@ export function MockCustomerApprovalPage() {
             </Stack>
           </Box>
 
-          {filtered.length === 0 ? (
+          {loading && approvals.length === 0 ? (
+            <LoadingState label="Loading customer approvals…" detail="Fetching part requests and customer decisions." minHeight={180} />
+          ) : filtered.length === 0 ? (
             <Box sx={{ p: 4, textAlign: 'center' }}>
               <Typography sx={{ color: colors.slate[400], fontSize: '0.85rem' }}>
                 No approvals in this category.
@@ -402,6 +434,7 @@ export function MockCustomerApprovalPage() {
                               <Button
                                 size="small"
                                 variant="contained"
+                                disabled={busyId === a.id}
                                 onClick={() => { void handleApprove(a) }}
                                 sx={{
                                   bgcolor: '#059669',
@@ -414,12 +447,13 @@ export function MockCustomerApprovalPage() {
                                   '&:hover': { bgcolor: '#047857' },
                                 }}
                               >
-                                Approve
+                                {busyId === a.id ? 'Updating…' : 'Approve'}
                               </Button>
                               <Button
                                 size="small"
                                 variant="outlined"
                                 color="error"
+                                disabled={busyId === a.id}
                                 onClick={() => setRejectDialog(a)}
                                 sx={{
                                   fontWeight: 700,
@@ -473,8 +507,8 @@ export function MockCustomerApprovalPage() {
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setRejectDialog(null)}>Cancel</Button>
-            <Button variant="contained" color="error" onClick={() => { void handleRejectConfirm() }}>
-              Reject
+            <Button variant="contained" color="error" disabled={Boolean(busyId)} onClick={() => { void handleRejectConfirm() }}>
+              {busyId ? 'Updating…' : 'Reject'}
             </Button>
           </DialogActions>
         </Dialog>

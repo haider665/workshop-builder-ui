@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, MenuItem, Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { CloudUpload } from '@mui/icons-material'
-import * as XLSX from 'xlsx'
 
 export type BulkImportMode = 'update' | 'replace' | 'skip'
 export type BulkImportField = { key:string; label:string; required?:boolean; aliases?:string[] }
@@ -18,6 +17,7 @@ export function BulkImportDialog({ open, title, fields, onClose, onApply }:{open
   async function choose(file:File) {
     setError('')
     try {
+      const XLSX = await import('xlsx')
       const book=XLSX.read(await file.arrayBuffer(),{type:'array'}), sheet=book.Sheets[book.SheetNames[0]]
       const next=XLSX.utils.sheet_to_json<Record<string,unknown>>(sheet,{defval:''}), nextHeaders=next.length?Object.keys(next[0]):[]
       const nextMap:Record<string,string>={}

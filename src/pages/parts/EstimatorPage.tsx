@@ -90,26 +90,56 @@ export function EstimatorPage() {
   const customers = useCwStore(s => s.customers)
 
   const partsMapRef = useRef<Map<string, CWPart>>(new Map())
+  const loadVersionRef = useRef(0)
 
   const loadLines = useCallback(async () => {
+    const version = ++loadVersionRef.current
     setLoading(true)
     setError(null)
     try {
-      const [linesRes, partsRes] = await Promise.all([
-        fetchAllPages((page, pageSize) => workshopApi.listEstimateLines({page, pageSize})),
-        fetchAllPages((page, pageSize) => workshopApi.listParts({status: 'Active', page, pageSize})),
+      const [linePage, partPage] = await Promise.all([
+        workshopApi.listEstimateLines({page: 1, pageSize: 100}),
+        workshopApi.listParts({status: 'Active', page: 1, pageSize: 100}),
       ])
-      setLines(linesRes)
-      const map = new Map<string, CWPart>()
-      for (const p of partsRes) map.set(p.id, p)
-      partsMapRef.current = map
-      const quotationIds = [...new Set(linesRes.map(line => line.customerQuotationId).filter((id): id is string => Boolean(id)))]
-      const loadedQuotations = await Promise.all(quotationIds.map(id => workshopApi.getCustomerQuotation(id).catch(() => null)))
-      setQuotations(Object.fromEntries(loadedQuotations.filter((quote): quote is CustomerQuotation => Boolean(quote)).map(quote => [quote.id, quote])))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load estimate lines')
-    } finally {
+      if (version !== loadVersionRef.current) return
+      setLines(linePage.data)
+      const firstParts = new Map<string, CWPart>()
+      for (const p of partPage.data) firstParts.set(p.id, p)
+      partsMapRef.current = firstParts
       setLoading(false)
+
+      const loadQuotations = async (rows: LiveEstimateLine[]) => {
+        const quotationIds = [...new Set(rows.map(line => line.customerQuotationId).filter((id): id is string => Boolean(id)))]
+        const loadedQuotations = await Promise.all(quotationIds.map(id => workshopApi.getCustomerQuotation(id).catch(() => null)))
+        if (version !== loadVersionRef.current) return
+        setQuotations(previous => ({
+          ...previous,
+          ...Object.fromEntries(loadedQuotations.filter((quote): quote is CustomerQuotation => Boolean(quote)).map(quote => [quote.id, quote])),
+        }))
+      }
+
+      void loadQuotations(linePage.data)
+
+      if (linePage.meta.total > linePage.data.length) {
+        void fetchAllPages((page, pageSize) => workshopApi.listEstimateLines({page, pageSize})).then(async (allLines) => {
+          if (version !== loadVersionRef.current) return
+          setLines(allLines)
+          await loadQuotations(allLines)
+        }).catch(() => undefined)
+      }
+
+      if (partPage.meta.total > partPage.data.length) {
+        void fetchAllPages((page, pageSize) => workshopApi.listParts({status: 'Active', page, pageSize})).then((allParts) => {
+          if (version !== loadVersionRef.current) return
+          const map = new Map<string, CWPart>()
+          for (const p of allParts) map.set(p.id, p)
+          partsMapRef.current = map
+        }).catch(() => undefined)
+      }
+    } catch (err) {
+      if (version === loadVersionRef.current) setError(err instanceof Error ? err.message : 'Failed to load estimate lines')
+    } finally {
+      if (version === loadVersionRef.current) setLoading(false)
     }
   }, [])
 

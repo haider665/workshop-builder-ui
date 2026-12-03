@@ -27,7 +27,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { SectionCard } from '../../components/SectionCard'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
 import { WorkflowTimeline } from '../../components/WorkflowTimeline'
 import { VehicleInfoBanner } from '../../components/VehicleInfoBanner'
 import { SAInspectionTabs } from '../../components/SAInspectionTabs'
@@ -60,7 +60,7 @@ export function QCAppointmentDetailPage() {
   const navigate = useNavigate()
 
   const appointments = useCwStore((s) => s.appointments)
-  const hydrationStatus = useCwStore((s) => s.hydrationStatus)
+  const appointmentsLoading = useCollectionLoading('appointments')
   const vehicles = useCwStore((s) => s.vehicles)
   const customers = useCwStore((s) => s.customers)
   const users = useCwStore((s) => s.users)
@@ -89,7 +89,7 @@ export function QCAppointmentDetailPage() {
   const [rejectionNote, setRejectionNote] = useState('')
 
   if (!appt) {
-    if (hydrationStatus !== 'ready') return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
+    if (appointmentsLoading) return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Stack spacing={3.5}>

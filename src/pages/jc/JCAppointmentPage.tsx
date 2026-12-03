@@ -30,7 +30,7 @@ import React, { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { SectionCard } from '../../components/SectionCard'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
 import { WorkflowTimeline } from '../../components/WorkflowTimeline'
 import { VehicleInfoBanner } from '../../components/VehicleInfoBanner'
 import { SAInspectionTabs } from '../../components/SAInspectionTabs'
@@ -92,9 +92,10 @@ const primaryBtnSx = {
 export function JCAppointmentPage() {
   const { appointmentId } = useParams<{ appointmentId: string }>()
   useBackendData()
+  const usersLoading = useCollectionLoading('users')
 
   const appointments = useCwStore((s) => s.appointments)
-  const hydrationStatus = useCwStore((s) => s.hydrationStatus)
+  const appointmentsLoading = useCollectionLoading('appointments')
   const vehicles = useCwStore((s) => s.vehicles)
   const customers = useCwStore((s) => s.customers)
   const users = useCwStore((s) => s.users)
@@ -187,7 +188,7 @@ export function JCAppointmentPage() {
   )
 
   if (!appt) {
-    if (hydrationStatus !== 'ready') return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
+    if (appointmentsLoading) return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Alert severity="error">Appointment not found.</Alert>
@@ -901,6 +902,7 @@ export function JCAppointmentPage() {
                       </TextField>
                       <PresenceAutocomplete label="Service Engineer" value={form.seUserId}
                         users={(() => { const team = teams.find((t) => t.id === form.teamId); return team ? seUsers.filter((u) => u.id === team.seUserId) : seUsers })()}
+                        loading={usersLoading}
                         onChange={(id) => setConcernForm((prev) => ({ ...prev, [c.id]: { ...getConcernFormVal(c.id), seUserId: id } }))}
                         sx={formFieldSx} />
                       <TextField
@@ -1096,6 +1098,7 @@ export function JCAppointmentPage() {
                       </TextField>
                       <PresenceAutocomplete label="Service Engineer" value={form.seUserId}
                         users={(() => { const team = teams.find((t) => t.id === form.teamId); return team ? seUsers.filter((u) => u.id === team.seUserId) : seUsers })()}
+                        loading={usersLoading}
                         onChange={(id) => setServiceForm((prev) => ({ ...prev, [s.id]: { ...getServiceFormVal(s.id), seUserId: id } }))}
                         sx={formFieldSx} />
                       <TextField
@@ -1174,6 +1177,7 @@ export function JCAppointmentPage() {
                       </TextField>
                       <PresenceAutocomplete label="Service Engineer" value={form.seUserId}
                         users={(() => { const team = teams.find((t) => t.id === form.teamId); return team ? seUsers.filter((u) => u.id === team.seUserId) : seUsers })()}
+                        loading={usersLoading}
                         onChange={(id) => setServiceForm((prev) => ({ ...prev, [s.id]: { ...getServiceFormVal(s.id), seUserId: id } }))}
                         sx={formFieldSx} />
                       <TextField

@@ -16,7 +16,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { SectionCard } from '../../components/SectionCard'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import { VehicleInfoBanner } from '../../components/VehicleInfoBanner'
 import { colors, radii, shadows } from '../../theme/tokens'
 
@@ -51,6 +52,8 @@ function timerGradient(status: string) {
 export function TechnicianTaskPage() {
   const navigate = useNavigate()
   useBackendData()
+  const appointmentsLoading = useCollectionLoading('appointments')
+  const tasksLoading = useCollectionLoading('tasks')
   const { appointmentId, itemType, itemId } = useParams<{
     appointmentId: string
     itemType: string
@@ -136,6 +139,7 @@ export function TechnicianTaskPage() {
   }, [assignment, tick])
 
   if (!appt || !item || !assignment) {
+    if (appointmentsLoading || tasksLoading) return <LoadingState label="Loading technician task…" detail="Fetching assignment and task context." />
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Alert severity="error">Task not found.</Alert>

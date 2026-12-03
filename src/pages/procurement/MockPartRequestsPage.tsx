@@ -239,11 +239,17 @@ function LineItemRow({
   onSave,
   partStockCatalog,
   partCatalogLoaded,
+  partCatalogLoading,
+  partCatalogError,
+  onRetryPartCatalog,
 }: {
   item: PartLineItem
   onSave?: (details: TriageSave) => Promise<void>
   partStockCatalog: Record<string, PartStockEntry>
   partCatalogLoaded: boolean
+  partCatalogLoading: boolean
+  partCatalogError: string | null
+  onRetryPartCatalog: () => void
 }) {
   const [selectedDisposition, setSelectedDisposition] = useState<PartDisposition>(item.disposition)
   const [saving, setSaving] = useState(false)
@@ -278,12 +284,14 @@ function LineItemRow({
   const selectedPartOption = matchedPartStock
     ? partOptions.find((option) => option.partId === matchedPartStock.partId) ?? null
     : null
-  const partNumberInvalid = partCatalogLoaded && !matchedPartStock
+  const partNumberInvalid = partCatalogLoaded && !partCatalogLoading && !matchedPartStock
   const partNumberHelper = !partNumber.trim()
     ? 'Part number is required'
-    : partNumberInvalid
-      ? 'Select a valid part number from the catalog'
-      : 'Search or select from the parts catalog'
+    : partCatalogLoading
+      ? 'Checking part catalog…'
+      : partNumberInvalid
+        ? 'Select a valid part number from the catalog'
+        : 'Search or select from the parts catalog'
   const canSubmitPart = Boolean(partCatalogLoaded && matchedPartStock)
 
   useEffect(() => {
@@ -413,7 +421,9 @@ function LineItemRow({
             options={partOptions}
             value={selectedPartOption}
             inputValue={partNumber}
-            disabled={saving || !partCatalogLoaded}
+            disabled={saving}
+            loading={partCatalogLoading}
+            loadingText="Loading part catalog…"
             onChange={(_, value) => {
               if (typeof value === 'string') {
                 setPartNumber(value)
@@ -444,7 +454,7 @@ function LineItemRow({
                 </Box>
               )
             }}
-            noOptionsText={partCatalogLoaded ? 'No matching part number' : 'Loading part catalog…'}
+            noOptionsText={partCatalogLoading ? 'Loading part catalog…' : 'No matching part number'}
             renderInput={(params) => (
               <TextField
                 {...params}
@@ -481,6 +491,14 @@ function LineItemRow({
             Save Part Details
           </Button>
         </Stack>
+        {partCatalogError ? (
+          <Alert
+            severity="error"
+            action={<Button color="inherit" size="small" onClick={onRetryPartCatalog}>Retry</Button>}
+          >
+            Part catalog could not be loaded. {partCatalogError}
+          </Alert>
+        ) : null}
         <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
           <Box>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -925,6 +943,9 @@ export function MockPartRequestsPage() {
   const selectedCompanyId = useCompanyStore((s) => s.selectedCompanyId)
   const [partStockCatalog, setPartStockCatalog] = useState<Record<string, PartStockEntry>>({})
   const [partCatalogLoaded, setPartCatalogLoaded] = useState(false)
+  const [partCatalogRefreshing, setPartCatalogRefreshing] = useState(false)
+  const [partCatalogError, setPartCatalogError] = useState<string | null>(null)
+  const [partCatalogVersion, setPartCatalogVersion] = useState(0)
 
   useEffect(() => {
     if (!selectedCompanyId) {
@@ -934,16 +955,19 @@ export function MockPartRequestsPage() {
     }
     let cancelled = false
     setPartCatalogLoaded(false)
+    setPartCatalogRefreshing(false)
+    setPartCatalogError(null)
     void (async () => {
       try {
-        const pageSize = 200
+        const pageSize = 100
         const first = await workshopApi.listParts({ page: 1, pageSize, status: 'Active' })
         if (cancelled) return
         let catalog = buildPartStockCatalog(first.data)
+        const totalPages = Math.min(Math.ceil((first.meta.total || 0) / pageSize), 20)
         setPartStockCatalog(catalog)
         setPartCatalogLoaded(true)
+        setPartCatalogRefreshing(totalPages > 1)
 
-        const totalPages = Math.min(Math.ceil((first.meta.total || 0) / pageSize), 20)
         for (let page = 2; page <= totalPages; page += 1) {
           if (cancelled) return
           try {
@@ -955,15 +979,18 @@ export function MockPartRequestsPage() {
             break
           }
         }
-      } catch {
+        if (!cancelled) setPartCatalogRefreshing(false)
+      } catch (cause) {
         if (!cancelled) {
           setPartStockCatalog({})
           setPartCatalogLoaded(false)
+          setPartCatalogRefreshing(false)
+          setPartCatalogError(cause instanceof Error ? cause.message : 'Could not load part catalog.')
         }
       }
     })()
     return () => { cancelled = true }
-  }, [selectedCompanyId])
+  }, [selectedCompanyId, partCatalogVersion])
 
   const handleQuoteChange = (requestId: string, quotation: CustomerQuotation) => {
     useMockProcurementStore.setState((state) => ({
@@ -1222,6 +1249,9 @@ export function MockPartRequestsPage() {
                         onSave={(details) => handleSave(req.id, li.id, details)}
                         partStockCatalog={partStockCatalog}
                         partCatalogLoaded={partCatalogLoaded}
+                        partCatalogLoading={!partCatalogLoaded || partCatalogRefreshing}
+                        partCatalogError={partCatalogError}
+                        onRetryPartCatalog={() => setPartCatalogVersion((value) => value + 1)}
                       />
                     ))}
 

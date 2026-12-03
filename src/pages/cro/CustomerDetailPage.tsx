@@ -43,7 +43,8 @@ import { useCwStore } from '../../store/cwStore'
 import { useSessionStore } from '../../store/sessionStore'
 import { workshopApi } from '../../services/workshopApi'
 import { DocumentEvidenceEditor } from '../../components/DocumentEvidenceEditor'
-import { useCREData } from '../../hooks/useCREData'
+import { useCREData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import { colors, radii, shadows } from '../../theme/tokens'
 import type { CWCustomer, CWCustomerDocumentType, CWCustomerType } from '../../types/cw'
 
@@ -160,6 +161,7 @@ const bodyCellSx = {
 export function CustomerDetailPage() {
   const { customerId } = useParams()
   useCREData()
+  const customersLoading = useCollectionLoading('customers')
   const navigate = useNavigate()
 
   const customers = useCwStore((s) => s.customers)
@@ -174,6 +176,7 @@ export function CustomerDetailPage() {
   const canEdit = Boolean(sessionUser?.roles.some((role) => role === 'Admin' || role === 'CRE')) && !customer?.profileVerified
 
   if (!customer) {
+    if (customersLoading) return <LoadingState label="Loading customer…" detail="Fetching customer and vehicle context." />
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Stack spacing={3}>

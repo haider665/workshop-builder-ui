@@ -25,7 +25,6 @@ import type { CWPartRequest, CWPartRequestStatus, CWPart } from '../../types/cw'
 import { colors, pageLayout } from '../../theme/tokens'
 import { useSessionStore } from '../../store/sessionStore'
 import { workshopApi } from '../../services/workshopApi'
-import { fetchAllPages } from '../../services/pagination'
 import { useToast } from '../../hooks/useToast'
 import { RequestMasterDataButton } from '../../components/RequestMasterDataButton'
 
@@ -65,12 +64,42 @@ export function PartRequestsPage() {
     refreshPartRequests().catch((error) => toast.error(error, 'Failed to refresh part requests.'))
   }, [refreshPartRequests, toast])
 
-  // Load parts from API (store may be empty)
+  // Load the first catalog page immediately, then append in the background.
   const [apiParts, setApiParts] = useState<CWPart[]>([])
+  const [partsLoading, setPartsLoading] = useState(true)
+  const [partsError, setPartsError] = useState<string | null>(null)
   useEffect(() => {
-    fetchAllPages((page, pageSize) => workshopApi.listParts({ status: 'Active', page, pageSize }))
-      .then(setApiParts)
-      .catch(() => { /* fallback to store */ })
+    let cancelled = false
+    setPartsLoading(true)
+    setPartsError(null)
+    void (async () => {
+      try {
+        const pageSize = 100
+        const first = await workshopApi.listParts({ status: 'Active', page: 1, pageSize })
+        if (cancelled) return
+        let parts = [...first.data]
+        const totalPages = Math.min(Math.ceil((first.meta.total || 0) / pageSize), 50)
+        setApiParts(parts)
+        for (let page = 2; page <= totalPages; page += 1) {
+          if (cancelled) return
+          try {
+            const response = await workshopApi.listParts({ status: 'Active', page, pageSize })
+            if (cancelled) return
+            parts = [...parts, ...response.data]
+            setApiParts(parts)
+          } catch {
+            break
+          }
+        }
+        if (!cancelled) setPartsLoading(false)
+      } catch (cause) {
+        if (!cancelled) {
+          setPartsError(cause instanceof Error ? cause.message : 'Could not load parts catalog.')
+          setPartsLoading(false)
+        }
+      }
+    })()
+    return () => { cancelled = true }
   }, [])
 
   const [statusFilter, setStatusFilter] = useState<CWPartRequestStatus | 'All'>('All')
@@ -372,6 +401,8 @@ export function PartRequestsPage() {
                                       size="small"
                                       options={activePartOptions}
                                       value={selectedPart}
+                                      loading={partsLoading}
+                                      loadingText="Loading parts catalog…"
                                       onChange={(_, v) => setSelectedPart(v)}
                                       getOptionLabel={(p) => `${p.name} (${p.partNumber})`}
                                       renderOption={(props, p) => (
@@ -385,7 +416,9 @@ export function PartRequestsPage() {
                                         </Box>
                                       )}
                                       sx={{ minWidth: 200 }}
-                                      noOptionsText={(
+                                      noOptionsText={partsLoading ? 'Loading parts catalog…' : partsError ? (
+                                        <Typography variant="body2" color="error.main">{partsError}</Typography>
+                                      ) : (
                                         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
                                           <Typography variant="body2" color="text.secondary">No matching catalog part.</Typography>
                                           <RequestMasterDataButton targetDoctype="CW Part" targetField="Item Name / Part" requestedValue={pr.partName} compact context={{ partRequestId: pr.id, appointmentId: pr.appointmentId }} />

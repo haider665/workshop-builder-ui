@@ -16,6 +16,7 @@ import {
   Drawer,
   FormControlLabel,
   Link,
+  LinearProgress,
   MenuItem,
   Stack,
   Step,
@@ -1049,6 +1050,7 @@ export function FinanceWorkspacePage({
   });
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  const [modulesLoading, setModulesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<Record<
@@ -1578,6 +1580,7 @@ export function FinanceWorkspacePage({
       return;
     }
     setLoading(true);
+    setModulesLoading(true);
     setError(null);
     try {
       const [summary, queue, caseList, clearanceList, policyResult] =
@@ -1607,6 +1610,7 @@ export function FinanceWorkspacePage({
       setCases(caseList.data || []);
       setClearances(clearanceList.data || []);
       setPolicy(policyResult.data?.[0] || policyResult.defaults?.[0] || null);
+      setLoading(false);
       const modules: AccountingModule[] = [
         "requisitions",
         "quotations",
@@ -1645,6 +1649,7 @@ export function FinanceWorkspacePage({
       );
     } finally {
       setLoading(false);
+      setModulesLoading(false);
     }
   }, [selectedCompanyId]);
 
@@ -2411,6 +2416,7 @@ export function FinanceWorkspacePage({
           )}
         </Tabs>
         <Divider sx={{ mb: 2 }} />
+        {modulesLoading && !loading ? <LinearProgress sx={{ mb: 2, borderRadius: 1 }} /> : null}
         {tab === "quotations" ? (
           <Autocomplete<Record<string, unknown>>
             size="small"

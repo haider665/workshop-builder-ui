@@ -9,6 +9,7 @@ import {
   TableRow,
   Button,
   Divider,
+  LinearProgress,
   Tab,
   Tabs,
   TextField,
@@ -33,20 +34,102 @@ import { useCwStore } from '../../store/cwStore'
 import { colors } from '../../theme/tokens'
 import { workshopApi } from '../../services/workshopApi'
 
+
+type AdminSummary = {
+	users?: { total?: number }
+	comments?: { total?: number }
+	feedback?: {
+		total?: number
+		byRecommendation?: Record<string, number>
+		averageRatings?: Record<string, number | null | undefined>
+	}
+	f1?: { total?: number }
+}
+
+type WorkforceMetrics = {
+	jobs?: { total?: number; byStatus?: Record<string, number> }
+	presence?: {
+		online?: number
+		users?: Array<{ userId: string; online?: boolean }>
+	}
+	f1?: { total?: number; byUser?: Array<{ userId: string; f1Count: number }> }
+	overtime?: {
+		totalHours?: number
+		rows?: Array<{ employeeId: string; date: string; workedHours: number; overtimeHours: number }>
+	}
+}
+
+type FinancialSnapshot = {
+	sales?: { gross?: number; outstanding?: number }
+	purchases?: { outstanding?: number }
+	monthly?: Array<{ month: string; sales?: number; purchases?: number; collections?: number }>
+}
+
+type ActivityUser = {
+	userId: string
+	fullName?: string
+	roles?: string[]
+	firstAppointmentCreatedAt?: string
+	firstAppointmentId?: string
+	appointmentsCreated?: number
+	appointmentsWorked?: number
+	activities?: number
+	lastActivityAt?: string
+}
+
+type ActivityEvent = {
+	id: string
+	eventAt: string
+	actor?: { name?: string; id?: string; role?: string }
+	action: string
+	details?: string
+	reason?: string
+	source: string
+}
+
+type ActivityItem = {
+	id: string
+	customer?: { full_name?: string; id?: string }
+	vehicle?: { registration_no?: string; vin?: string; id?: string }
+	createdAt: string
+	createdBy?: { name?: string; role?: string }
+	status: string
+	companyId: string
+	assignedUsers?: AssignedUser[]
+	activities?: ActivityEvent[]
+}
+
+type AssignedUser = { name: string; role?: string }
+
+type ActivitySummary = {
+	totalAppointments?: number
+	totalActivities?: number
+	userActivity?: ActivityUser[]
+}
+
+type AppointmentActivity = {
+	data: ActivityItem[]
+	meta: { page: number; pageSize: number; total: number }
+	summary: ActivitySummary
+}
+
 /* ─────────────────── Main Component ─────────────────────── */
 
 export function AdminReportsPage() {
 	const [performance, setPerformance] = useState<Array<{ userId: string; fullName: string; completed: number; standardMinutes: number; activeMinutes: number; varianceMinutes: number; efficiencyPercent: number | null; unstandardized: number }>>([])
 	const [performanceError, setPerformanceError] = useState('')
-	const [adminSummary, setAdminSummary] = useState<Record<string, any> | null>(null)
-	const [workforce, setWorkforce] = useState<Record<string, any> | null>(null)
-	const [financial, setFinancial] = useState<Record<string, any> | null>(null)
+	const [adminSummary, setAdminSummary] = useState<AdminSummary | null>(null)
+	const [workforce, setWorkforce] = useState<WorkforceMetrics | null>(null)
+	const [financial, setFinancial] = useState<FinancialSnapshot | null>(null)
 	const [activeTab, setActiveTab] = useState(0)
 	const [fromDate, setFromDate] = useState('')
 	const [toDate, setToDate] = useState('')
 	const [appointmentSearch, setAppointmentSearch] = useState('')
-	const [appointmentActivity, setAppointmentActivity] = useState<{ data: Array<Record<string, any>>; meta: { page: number; pageSize: number; total: number }; summary: Record<string, any> } | null>(null)
+	const [appointmentActivity, setAppointmentActivity] = useState<AppointmentActivity | null>(null)
 	const [appointmentActivityError, setAppointmentActivityError] = useState('')
+	const [debouncedAppointmentSearch, setDebouncedAppointmentSearch] = useState('')
+	const [reportsLoading, setReportsLoading] = useState(true)
+	const [appointmentLoading, setAppointmentLoading] = useState(true)
   const appointments = useCwStore((s) => s.appointments)
   const vehicles = useCwStore((s) => s.vehicles)
   const customers = useCwStore((s) => s.customers)
@@ -74,9 +157,54 @@ export function AdminReportsPage() {
   const financialMonths = financial?.monthly || []
   const maxFinancialValue = Math.max(1, ...financialMonths.flatMap((row: { sales?: number; purchases?: number; collections?: number }) => [row.sales || 0, row.purchases || 0, row.collections || 0]))
 
-	useEffect(() => { let active = true; setPerformanceError(''); const range = { fromDate: fromDate || undefined, toDate: toDate || undefined }; Promise.all([workshopApi.getTechnicianPerformance(range), workshopApi.getAdminSummary(), workshopApi.getWorkforceMetrics(range), workshopApi.getFinancialSnapshot(range)]).then(([result, summary, people, money]) => { if (active) { setPerformance(result.data); setAdminSummary(summary); setWorkforce(people); setFinancial(money) } }).catch((error) => { if (active) setPerformanceError(error instanceof Error ? error.message : 'Unable to load reporting data') }); return () => { active = false } }, [fromDate, toDate])
+	useEffect(() => {
+		const timer = window.setTimeout(() => setDebouncedAppointmentSearch(appointmentSearch), 300)
+		return () => window.clearTimeout(timer)
+	}, [appointmentSearch])
 
-	useEffect(() => { let active = true; setAppointmentActivityError(''); workshopApi.getAppointmentActivityReport({ fromDate: fromDate || undefined, toDate: toDate || undefined, search: appointmentSearch || undefined, pageSize: 100 }).then((result) => { if (active) setAppointmentActivity(result) }).catch((error) => { if (active) setAppointmentActivityError(error instanceof Error ? error.message : 'Unable to load appointment activity') }); return () => { active = false } }, [fromDate, toDate, appointmentSearch])
+	useEffect(() => {
+		let active = true
+		setPerformanceError('')
+		setReportsLoading(true)
+		const range = { fromDate: fromDate || undefined, toDate: toDate || undefined }
+		Promise.all([
+			workshopApi.getTechnicianPerformance(range),
+			workshopApi.getAdminSummary(),
+			workshopApi.getWorkforceMetrics(range),
+			workshopApi.getFinancialSnapshot(range),
+		]).then(([result, summary, people, money]) => {
+			if (active) {
+				setPerformance(result.data)
+				setAdminSummary(summary as AdminSummary)
+				setWorkforce(people as WorkforceMetrics)
+				setFinancial(money as FinancialSnapshot)
+			}
+		}).catch((error) => {
+			if (active) setPerformanceError(error instanceof Error ? error.message : 'Unable to load reporting data')
+		}).finally(() => {
+			if (active) setReportsLoading(false)
+		})
+		return () => { active = false }
+	}, [fromDate, toDate])
+
+	useEffect(() => {
+		let active = true
+		setAppointmentActivityError('')
+		setAppointmentLoading(true)
+		workshopApi.getAppointmentActivityReport({
+			fromDate: fromDate || undefined,
+			toDate: toDate || undefined,
+			search: debouncedAppointmentSearch || undefined,
+			pageSize: 100,
+		}).then((result) => {
+			if (active) setAppointmentActivity(result as AppointmentActivity)
+		}).catch((error) => {
+			if (active) setAppointmentActivityError(error instanceof Error ? error.message : 'Unable to load appointment activity')
+		}).finally(() => {
+			if (active) setAppointmentLoading(false)
+		})
+		return () => { active = false }
+	}, [fromDate, toDate, debouncedAppointmentSearch])
 
   function printTable(tableId: string, title: string) {
     const table = document.getElementById(tableId)
@@ -212,6 +340,7 @@ export function AdminReportsPage() {
             <Button variant="outlined" startIcon={<Print />} onClick={() => { const report = (['overview', 'sales', 'satisfaction', 'people', 'capacity', 'audit', 'appointments'] as const)[activeTab]; window.open(workshopApi.reportPrintUrl(report === 'capacity' ? 'overview' : report, { fromDate: fromDate || undefined, toDate: toDate || undefined }), '_blank', 'noopener,noreferrer') }} sx={{ fontWeight: 700 }}>Print official report</Button>
             {(fromDate || toDate || appointmentSearch) && <Button size="small" onClick={() => { setFromDate(''); setToDate(''); setAppointmentSearch('') }}>Clear filters</Button>}
           </Stack>
+          {(reportsLoading || appointmentLoading) ? <LinearProgress sx={{ mt: 1.5, borderRadius: 1 }} /> : null}
         </Box>
 
         <Box sx={{ borderBottom: 1, borderColor: 'divider', overflowX: 'auto' }}>
@@ -265,7 +394,7 @@ export function AdminReportsPage() {
           <Typography sx={{ color: colors.slate[500], fontSize: '.82rem', mb: 2 }}>Assigned work, completion, labour standards, job-card throughput, quality returns, presence and overtime indicators.</Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} sx={{ mb: 2 }}><Box><Typography sx={{ fontSize: '.75rem', color: colors.slate[500] }}>Job cards</Typography><Typography sx={{ fontSize: '1.5rem', fontWeight: 800 }}>{workforce?.jobs?.total ?? '—'}</Typography></Box><Box><Typography sx={{ fontSize: '.75rem', color: colors.slate[500] }}>Online now</Typography><Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: '#059669' }}>{workforce?.presence?.online ?? '—'}</Typography></Box><Box><Typography sx={{ fontSize: '.75rem', color: colors.slate[500] }}>F1 returns</Typography><Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: '#dc2626' }}>{workforce?.f1?.total ?? '—'}</Typography></Box><Box><Typography sx={{ fontSize: '.75rem', color: colors.slate[500] }}>Overtime hours</Typography><Typography sx={{ fontSize: '1.5rem', fontWeight: 800 }}>{workforce?.overtime?.totalHours ?? '—'}</Typography></Box></Stack>
           <Table size="small"><TableHead><TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}><TableCell>Employee</TableCell><TableCell align="right">Completed</TableCell><TableCell align="right">Active</TableCell><TableCell align="right">F1 returns</TableCell><TableCell align="right">F1 rate</TableCell><TableCell align="right">Presence</TableCell><TableCell align="right">Efficiency</TableCell></TableRow></TableHead><TableBody>{performance.map((row) => { const f1 = workforce?.f1?.byUser?.find((item: { userId: string }) => item.userId === row.userId)?.f1Count || 0; const presence = workforce?.presence?.users?.find((item: { userId: string }) => item.userId === row.userId); return <TableRow key={row.userId}><TableCell sx={bodyCellSx}>{row.fullName}</TableCell><TableCell align="right" sx={bodyCellSx}>{row.completed}</TableCell><TableCell align="right" sx={bodyCellSx}>{Math.max(0, Math.round(row.activeMinutes))} min</TableCell><TableCell align="right" sx={bodyCellSx}>{f1}</TableCell><TableCell align="right" sx={bodyCellSx}>{row.completed ? `${Math.round(f1 / row.completed * 100)}%` : '—'}</TableCell><TableCell align="right" sx={bodyCellSx}><Chip size="small" label={presence?.online ? 'Online' : 'Offline'} color={presence?.online ? 'success' : 'default'} /></TableCell><TableCell align="right" sx={bodyCellSx}>{row.efficiencyPercent == null ? '—' : `${row.efficiencyPercent}%`}</TableCell></TableRow>})}</TableBody></Table>
-          {workforce?.jobs?.byStatus ? <><Typography sx={{ fontWeight: 800, mt: 2, mb: 1 }}>Job-card status distribution</Typography><Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-end', minHeight: 110 }}>{Object.entries(workforce.jobs.byStatus as Record<string, number>).map(([status, count]) => <Box key={status} sx={{ minWidth: 78, textAlign: 'center' }}><Box title={`${status}: ${count}`} sx={{ height: `${Math.max(8, (count / Math.max(...Object.values(workforce.jobs.byStatus as Record<string, number>), 1)) * 85)}px`, bgcolor: '#6366f1', borderRadius: '5px 5px 0 0' }} /><Typography sx={{ fontSize: '.68rem', mt: .5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{status}</Typography><Typography sx={{ fontSize: '.72rem', fontWeight: 800 }}>{count}</Typography></Box>)}</Stack></> : null}
+          {workforce?.jobs?.byStatus ? <><Typography sx={{ fontWeight: 800, mt: 2, mb: 1 }}>Job-card status distribution</Typography><Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-end', minHeight: 110 }}>{Object.entries((workforce.jobs?.byStatus || {}) as Record<string, number>).map(([status, count]) => <Box key={status} sx={{ minWidth: 78, textAlign: 'center' }}><Box title={`${status}: ${count}`} sx={{ height: `${Math.max(8, (count / Math.max(...Object.values((workforce.jobs?.byStatus || {}) as Record<string, number>), 1)) * 85)}px`, bgcolor: '#6366f1', borderRadius: '5px 5px 0 0' }} /><Typography sx={{ fontSize: '.68rem', mt: .5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{status}</Typography><Typography sx={{ fontSize: '.72rem', fontWeight: 800 }}>{count}</Typography></Box>)}</Stack></> : null}
           {workforce?.overtime?.rows?.length ? <><Typography sx={{ fontWeight: 800, mt: 2, mb: 1 }}>Attendance and overtime indicators</Typography><Table size="small"><TableHead><TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}><TableCell>Employee</TableCell><TableCell>Date</TableCell><TableCell align="right">Worked hours</TableCell><TableCell align="right">Overtime hours</TableCell></TableRow></TableHead><TableBody>{workforce.overtime.rows.map((row: { employeeId: string; date: string; workedHours: number; overtimeHours: number }) => <TableRow key={`${row.employeeId}-${row.date}`}><TableCell sx={bodyCellSx}>{row.employeeId}</TableCell><TableCell sx={bodyCellSx}>{row.date}</TableCell><TableCell align="right" sx={bodyCellSx}>{row.workedHours}</TableCell><TableCell align="right" sx={bodyCellSx}>{row.overtimeHours}</TableCell></TableRow>)}</TableBody></Table></> : <Typography sx={{ mt: 2, fontSize: '.8rem', color: colors.slate[500] }}>No complete IN/OUT pairs are available for overtime calculation in this period.</Typography>}
         </SectionCard>}
 
@@ -282,12 +411,13 @@ export function AdminReportsPage() {
 
 		{activeTab === 6 && <SectionCard title="Appointment Work Register" icon={<Assignment sx={{ fontSize: '1rem' }} />}>
 		  <Typography sx={{ color: colors.slate[500], fontSize: '.82rem', mb: 2 }}>Appointments are listed by creation time. Every timeline and immutable audit event is shown in ascending date and time, with the responsible user, role, action, details and reason.</Typography>
+		  {appointmentLoading && !appointmentActivity ? <Typography sx={{ py: 2, color: colors.slate[500] }}>Loading appointment activity…</Typography> : null}
 		  {appointmentActivityError ? <Typography color="error" sx={{ mb: 2 }}>{appointmentActivityError}</Typography> : null}
 		  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} sx={{ mb: 2 }}><Box><Typography sx={{ fontSize: '.75rem', color: colors.slate[500] }}>Appointments</Typography><Typography sx={{ fontSize: '1.5rem', fontWeight: 800 }}>{appointmentActivity?.summary?.totalAppointments ?? '—'}</Typography></Box><Box><Typography sx={{ fontSize: '.75rem', color: colors.slate[500] }}>Recorded activities</Typography><Typography sx={{ fontSize: '1.5rem', fontWeight: 800 }}>{appointmentActivity?.summary?.totalActivities ?? '—'}</Typography></Box></Stack>
-		  {appointmentActivity?.summary?.userActivity?.length ? <><Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1, flexWrap: 'wrap' }}><Typography sx={{ fontWeight: 800 }}>User activity summary - Continental Workshop</Typography><Button size="small" variant="outlined" startIcon={<Print />} onClick={() => printTable('user-activity-summary-table', 'User activity summary')}>Print table</Button></Stack><Box sx={{ overflowX: 'auto', mb: 3 }}><Table id="user-activity-summary-table" size="small"><TableHead><TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}><TableCell>User</TableCell><TableCell>Role(s)</TableCell><TableCell>First appointment created</TableCell><TableCell align="right">Appointments created</TableCell><TableCell align="right">Appointments worked</TableCell><TableCell align="right">Activities</TableCell><TableCell>Last activity</TableCell></TableRow></TableHead><TableBody>{appointmentActivity.summary.userActivity.map((user: Record<string, any>) => <TableRow key={String(user.userId)}><TableCell sx={{ ...bodyCellSx, fontWeight: 700 }}>{user.fullName || user.userId}</TableCell><TableCell sx={bodyCellSx}>{(user.roles || []).join(', ') || '-'}</TableCell><TableCell sx={bodyCellSx}>{user.firstAppointmentCreatedAt ? <><div>{user.firstAppointmentCreatedAt}</div><div style={{ color: '#667085', fontSize: '11px' }}>{user.firstAppointmentId || ''}</div></> : '-'}</TableCell><TableCell align="right" sx={bodyCellSx}>{user.appointmentsCreated || 0}</TableCell><TableCell align="right" sx={bodyCellSx}>{user.appointmentsWorked || 0}</TableCell><TableCell align="right" sx={{ ...bodyCellSx, fontWeight: 800 }}>{user.activities || 0}</TableCell><TableCell sx={bodyCellSx}>{user.lastActivityAt || '-'}</TableCell></TableRow>)}</TableBody></Table></Box></> : null}
+		  {appointmentActivity?.summary?.userActivity?.length ? <><Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1, flexWrap: 'wrap' }}><Typography sx={{ fontWeight: 800 }}>User activity summary - Continental Workshop</Typography><Button size="small" variant="outlined" startIcon={<Print />} onClick={() => printTable('user-activity-summary-table', 'User activity summary')}>Print table</Button></Stack><Box sx={{ overflowX: 'auto', mb: 3 }}><Table id="user-activity-summary-table" size="small"><TableHead><TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}><TableCell>User</TableCell><TableCell>Role(s)</TableCell><TableCell>First appointment created</TableCell><TableCell align="right">Appointments created</TableCell><TableCell align="right">Appointments worked</TableCell><TableCell align="right">Activities</TableCell><TableCell>Last activity</TableCell></TableRow></TableHead><TableBody>{appointmentActivity.summary.userActivity.map((user: ActivityUser) => <TableRow key={String(user.userId)}><TableCell sx={{ ...bodyCellSx, fontWeight: 700 }}>{user.fullName || user.userId}</TableCell><TableCell sx={bodyCellSx}>{(user.roles || []).join(', ') || '-'}</TableCell><TableCell sx={bodyCellSx}>{user.firstAppointmentCreatedAt ? <><div>{user.firstAppointmentCreatedAt}</div><div style={{ color: '#667085', fontSize: '11px' }}>{user.firstAppointmentId || ''}</div></> : '-'}</TableCell><TableCell align="right" sx={bodyCellSx}>{user.appointmentsCreated || 0}</TableCell><TableCell align="right" sx={bodyCellSx}>{user.appointmentsWorked || 0}</TableCell><TableCell align="right" sx={{ ...bodyCellSx, fontWeight: 800 }}>{user.activities || 0}</TableCell><TableCell sx={bodyCellSx}>{user.lastActivityAt || '-'}</TableCell></TableRow>)}</TableBody></Table></Box></> : null}
 		  {(appointmentActivity?.data || []).map((item) => <Box key={String(item.id)} sx={{ mb: 3, border: `1px solid ${colors.slate[200]}`, borderRadius: 2, overflow: 'hidden' }}>
-		    <Box sx={{ p: 1.5, bgcolor: colors.slate[50] }}><Typography sx={{ fontWeight: 800 }}>{item.id} · {item.customer?.full_name || item.customer?.id || 'Customer'} · {item.vehicle?.registration_no || item.vehicle?.vin || item.vehicle?.id || 'Vehicle'}</Typography><Typography sx={{ fontSize: '.78rem', color: colors.slate[600] }}>Created {item.createdAt} by {item.createdBy?.name} ({item.createdBy?.role || '—'}) · {item.status} · {item.companyId}</Typography><Typography sx={{ fontSize: '.76rem', color: colors.slate[600], mt: .5 }}>Assigned: {(item.assignedUsers || []).map((user: Record<string, any>) => `${user.name}${user.role ? ` (${user.role})` : ''}`).join(', ') || 'None recorded'}</Typography></Box>
-		    <Box sx={{ overflowX: 'auto' }}><Table size="small"><TableHead><TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}><TableCell>Date/time</TableCell><TableCell>Actor</TableCell><TableCell>Role</TableCell><TableCell>Action</TableCell><TableCell>Details / reason</TableCell><TableCell>Source</TableCell></TableRow></TableHead><TableBody>{(item.activities || []).map((event: Record<string, any>) => <TableRow key={`${item.id}-${event.id}`}><TableCell sx={bodyCellSx}>{event.eventAt}</TableCell><TableCell sx={bodyCellSx}>{event.actor?.name || event.actor?.id || 'System'}</TableCell><TableCell sx={bodyCellSx}>{event.actor?.role || '—'}</TableCell><TableCell sx={{ ...bodyCellSx, fontWeight: 700 }}>{event.action}</TableCell><TableCell sx={bodyCellSx}>{event.details || event.reason || '—'}</TableCell><TableCell sx={bodyCellSx}><Chip size="small" label={event.source} /></TableCell></TableRow>)}</TableBody></Table></Box>
+		    <Box sx={{ p: 1.5, bgcolor: colors.slate[50] }}><Typography sx={{ fontWeight: 800 }}>{item.id} · {item.customer?.full_name || item.customer?.id || 'Customer'} · {item.vehicle?.registration_no || item.vehicle?.vin || item.vehicle?.id || 'Vehicle'}</Typography><Typography sx={{ fontSize: '.78rem', color: colors.slate[600] }}>Created {item.createdAt} by {item.createdBy?.name} ({item.createdBy?.role || '—'}) · {item.status} · {item.companyId}</Typography><Typography sx={{ fontSize: '.76rem', color: colors.slate[600], mt: .5 }}>Assigned: {(item.assignedUsers || []).map((user: AssignedUser) => `${user.name}${user.role ? ` (${user.role})` : ''}`).join(', ') || 'None recorded'}</Typography></Box>
+		    <Box sx={{ overflowX: 'auto' }}><Table size="small"><TableHead><TableRow sx={{ '& .MuiTableCell-head': headerCellSx }}><TableCell>Date/time</TableCell><TableCell>Actor</TableCell><TableCell>Role</TableCell><TableCell>Action</TableCell><TableCell>Details / reason</TableCell><TableCell>Source</TableCell></TableRow></TableHead><TableBody>{(item.activities || []).map((event: ActivityEvent) => <TableRow key={`${item.id}-${event.id}`}><TableCell sx={bodyCellSx}>{event.eventAt}</TableCell><TableCell sx={bodyCellSx}>{event.actor?.name || event.actor?.id || 'System'}</TableCell><TableCell sx={bodyCellSx}>{event.actor?.role || '—'}</TableCell><TableCell sx={{ ...bodyCellSx, fontWeight: 700 }}>{event.action}</TableCell><TableCell sx={bodyCellSx}>{event.details || event.reason || '—'}</TableCell><TableCell sx={bodyCellSx}><Chip size="small" label={event.source} /></TableCell></TableRow>)}</TableBody></Table></Box>
 		  </Box>)}
 		  {!appointmentActivityError && appointmentActivity && !appointmentActivity.data.length ? <Typography sx={{ py: 2, color: colors.slate[500] }}>No appointments match the selected period or search.</Typography> : null}
 		</SectionCard>}

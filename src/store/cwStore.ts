@@ -1121,6 +1121,7 @@ type CWState = {
   // Bay availability check
   checkBayAvailability: (bayId: string, startTime: string, endTime: string, excludeAppointmentId?: string) => boolean
   hydrationStatus: 'idle' | 'loading' | 'ready'
+  collectionStatus: Record<string, 'idle' | 'loading' | 'partial' | 'ready'>
   hydrateFromBackend: () => Promise<void>
 
   // Call records (CRE CDR)
@@ -1759,32 +1760,6 @@ function seedDemoData() {
 
 const DEMO_SEED = seedDemoData()
 
-// Client CSV seed data — 268 concerns, 4341 services
-// Built from instructions/Customer_Concern_Codes_0526.csv and instructions/Task_Master_Full.csv
-import { buildConcernsSeed, buildServicesSeed } from './seedBuilder'
-
-function seedConcernsData(autoShopId: string, _paintShopId: string, _bodyShopId: string): { concernCategories: CWConcernCategory[]; concerns: CWConcern[] } {
-  void _paintShopId
-  void _bodyShopId
-  return buildConcernsSeed(autoShopId)
-}
-
-function seedServicesData(autoShopId: string, paintShopId: string, bodyShopId: string): CWService[] {
-  return buildServicesSeed(autoShopId, paintShopId, bodyShopId)
-}
-
-// Keep legacy markers for reference — original inline seed data removed
-// Old: 65 concerns across 16 categories (demo data)
-// New: 268 concerns across 37 categories (client CSV)
-// Old: ~200 services (demo data)
-// New: 4341 services with stages (client Task Master)
-
-const _autoShopId = DEMO_SEED.shops[0].id
-const _paintShopId = DEMO_SEED.shops[1].id
-const _bodyShopId = DEMO_SEED.shops[2].id
-const CONCERNS_SEED = seedConcernsData(_autoShopId, _paintShopId, _bodyShopId)
-const SERVICES_SEED = seedServicesData(_autoShopId, _paintShopId, _bodyShopId)
-
 function normalizeOptions(options?: string[]) {
   if (!options) return undefined
   const cleaned = options
@@ -1816,9 +1791,9 @@ export const useCwStore = create<CWState>((set, get) => ({
   customers: [],
   vehicles: [],
   appointments: [],
-  concernCategories: CONCERNS_SEED.concernCategories,
-  concerns: CONCERNS_SEED.concerns,
-  services: SERVICES_SEED,
+  concernCategories: [],
+  concerns: [],
+  services: [],
   f1Config: {
     returnWindowDays: 7,
     updatedAt: nowIso(),
@@ -1846,10 +1821,11 @@ export const useCwStore = create<CWState>((set, get) => ({
   notifications: DEMO_SEED.notifications,
   invoices: [],
   hydrationStatus: 'idle',
+  collectionStatus: {},
 
   hydrateFromBackend: async () => {
     const generation = ++hydrationGeneration
-    set({ hydrationStatus: 'loading' })
+    set({ hydrationStatus: 'loading', collectionStatus: {} })
     // Publish a small first page immediately, then append remaining pages in
     // the background. Waiting for every page of every collection made the
     // whole application look frozen as production data grew.
@@ -1921,8 +1897,11 @@ export const useCwStore = create<CWState>((set, get) => ({
           appendPage(key, next.data)
         } catch (err) {
           console.warn(`[hydrate] ${label} page ${page} failed; keeping loaded data`, err)
-          return
+          break
         }
+      }
+      if (generation === hydrationGeneration) {
+        set((state) => ({ collectionStatus: { ...state.collectionStatus, [String(key)]: 'ready' } }))
       }
     }
 
@@ -1932,11 +1911,18 @@ export const useCwStore = create<CWState>((set, get) => ({
       label: string,
       loader: (page: number, pageSize: number) => Promise<Page<T>>,
       paginated = true,
-    ) => safePage(label, () => loader(1, pageSize)).then((first) => {
-      if (generation !== hydrationGeneration) return
-      set({ [key]: first.data } as Partial<CWState>)
-      if (paginated) remaining.push(() => loadRemaining(key, label, first, loader))
-    })
+    ) => {
+      set((state) => ({ collectionStatus: { ...state.collectionStatus, [String(key)]: 'loading' } }))
+      return safePage(label, () => loader(1, pageSize)).then((first) => {
+        if (generation !== hydrationGeneration) return
+        const hasMore = paginated && Math.ceil((first.meta.total ?? first.data.length) / pageSize) > 1
+        set((state) => ({
+          [key]: first.data,
+          collectionStatus: { ...state.collectionStatus, [String(key)]: hasMore ? 'partial' : 'ready' },
+        } as Partial<CWState>))
+        if (hasMore) remaining.push(() => loadRemaining(key, label, first, loader))
+      })
+    }
 
     await Promise.all([
       loadCollection('shops', 'shops', () => workshopApi.listShops(), false),

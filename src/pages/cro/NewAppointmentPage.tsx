@@ -41,7 +41,7 @@ import { headerCellSx, bodyCellSx } from '../../theme/tableStyles'
 import { colors, radii } from '../../theme/tokens'
 import { workshopApi } from '../../services/workshopApi'
 import { useCwStore } from '../../store/cwStore'
-import { useCREData } from '../../hooks/useCREData'
+import { useCREData, useCollectionLoading } from '../../hooks/useCREData'
 import type { CWConcern, CWCustomerType, CWService, CWVehicleCategory, CWVehicleSize } from '../../types/cw'
 import { useToast } from '../../hooks/useToast'
 import { RequestMasterDataButton } from '../../components/RequestMasterDataButton'
@@ -108,6 +108,8 @@ const fieldSx = {
 
 type NewAppointmentPageProps = { initialPendingVehicleId?: string; initialVehicleId?: string; initialCustomerId?: string; initialAction?: 'customer' | 'vehicle'; embedded?: boolean; onComplete?: (appointmentId?: string) => void; onCancel?: () => void }
 
+const LEGACY_SERVICE_REQUESTS_ENABLED = false
+
 export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, initialCustomerId, initialAction, embedded = false, onComplete, onCancel }: NewAppointmentPageProps = {}) {
   const navigate = useNavigate()
   const toast = useToast()
@@ -125,6 +127,11 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
   const roles = useCwStore((s) => s.roles)
   const pendingVehicles = useCwStore((s) => s.pendingVehicles)
   const shops = useCwStore((s) => s.shops)
+  const customersLoading = useCollectionLoading('customers')
+  const vehiclesLoading = useCollectionLoading('vehicles')
+  const concernsLoading = useCollectionLoading('concerns')
+  const servicesLoading = useCollectionLoading('services')
+  const usersLoading = useCollectionLoading('users')
 
   const saRoleId = useMemo(() => {
     const match = roles.find((r) => {
@@ -518,6 +525,8 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
           <Autocomplete
             size="small"
             options={customers.slice().sort((a, b) => a.fullName.localeCompare(b.fullName))}
+            loading={customersLoading}
+            loadingText="Loading customers…"
             getOptionLabel={(c) => `${c.fullName} · ${c.phone}`}
             value={selectedCustomer}
             onChange={(_, val) => {
@@ -547,6 +556,8 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
             <Autocomplete
               size="small"
               options={customerVehicles}
+              loading={vehiclesLoading}
+              loadingText="Loading vehicles…"
               getOptionLabel={(v) => {
                 const mm = [v.make, v.model].filter(Boolean).join(' ')
                 return `${v.registrationNo}${mm ? ` – ${mm}` : ''}`
@@ -745,6 +756,8 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
               multiple
               size="small"
               options={activeConcerns.filter((c) => !concernShopFilter || concernShopId(c.id) === concernShopFilter)}
+              loading={concernsLoading}
+              loadingText="Loading concerns…"
               groupBy={(o) => catById.get(o.categoryId)?.name ?? 'Other'}
               getOptionLabel={(o) => `${o.name} (${o.processTimeMins ?? '?'} mins)`}
               value={selConcerns}
@@ -786,7 +799,7 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
           </Stack>
         </SectionCard>
 
-        {false && <>
+        {LEGACY_SERVICE_REQUESTS_ENABLED && <>
         {/* ── Service Requests ── */}
         <SectionCard
           title="Service Requests"
@@ -884,6 +897,8 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
               multiple
               size="small"
               options={activeServices.filter((s) => !serviceShopFilter || s.shopId === serviceShopFilter)}
+              loading={servicesLoading}
+              loadingText="Loading services…"
               groupBy={(o) => o.category}
               getOptionLabel={(o) => `${o.code} – ${o.description} (${o.processTimeMins} mins)`}
               value={selServices}
@@ -1027,6 +1042,7 @@ export function NewAppointmentPage({ initialPendingVehicleId, initialVehicleId, 
                 users={saUsers}
                 value={saUserId}
                 onChange={setSaUserId}
+                loading={usersLoading}
                 sx={{ flex: '1 1 200px', ...fieldSx }}
               />
               <TextField

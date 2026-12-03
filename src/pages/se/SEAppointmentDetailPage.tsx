@@ -22,7 +22,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { SectionCard } from '../../components/SectionCard'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
 import { WorkflowTimeline } from '../../components/WorkflowTimeline'
 import { VehicleInfoBanner } from '../../components/VehicleInfoBanner'
 import { RequestMasterDataButton } from '../../components/RequestMasterDataButton'
@@ -79,10 +79,12 @@ const actionBtnSx = {
 export function SEAppointmentDetailPage() {
   const { appointmentId } = useParams<{ appointmentId: string }>()
   useBackendData()
+  const usersLoading = useCollectionLoading('users')
+  const servicesLoading = useCollectionLoading('services')
   const navigate = useNavigate()
 
   const appointments = useCwStore((s) => s.appointments)
-  const hydrationStatus = useCwStore((s) => s.hydrationStatus)
+  const appointmentsLoading = useCollectionLoading('appointments')
   const vehicles = useCwStore((s) => s.vehicles)
   const customers = useCwStore((s) => s.customers)
   const users = useCwStore((s) => s.users)
@@ -162,7 +164,7 @@ export function SEAppointmentDetailPage() {
   const activeShops = useMemo(() => shops.filter((s) => s.status === 'Active'), [shops])
 
   if (!appt) {
-    if (hydrationStatus !== 'ready') return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
+    if (appointmentsLoading) return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography></Stack></Box>
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Alert severity="error">Appointment not found.</Alert>
@@ -398,6 +400,7 @@ export function SEAppointmentDetailPage() {
                       />
                       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
                         <PresenceMultiAutocomplete label="Technicians" users={activeUsers} value={concernTechForm[c.id] ?? []}
+                          loading={usersLoading}
                           onChange={(ids) => setConcernTechForm((prev) => ({ ...prev, [c.id]: ids }))}
                           sx={{ minWidth: 260, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }} />
                         <Button size="small" variant="contained" onClick={() => saveConcernTechnicians(c.id)}
@@ -432,6 +435,8 @@ export function SEAppointmentDetailPage() {
                         <Autocomplete
                           size="small"
                           options={activeServices.filter((s) => s.shopId === (concernServiceShopFilter[c.id] ?? '') && !(c.serviceIds ?? []).includes(s.id))}
+                          loading={servicesLoading}
+                          loadingText="Loading services…"
                           getOptionLabel={(o) => `${o.description} (${o.code}) — ${fmtBDT(o.price)}`}
                           value={activeServices.find((s) => s.id === (concernAddServiceId[c.id] ?? '')) ?? null}
                           onChange={(_, val) => setConcernAddServiceId((prev) => ({ ...prev, [c.id]: val?.id ?? '' }))}
@@ -733,6 +738,7 @@ export function SEAppointmentDetailPage() {
                             {!isBlocked && stage.workStatus !== 'Completed' && (
                               <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                                 <PresenceMultiAutocomplete label="Technicians" users={activeUsers} value={serviceTechForm[stageKey] ?? []}
+                                  loading={usersLoading}
                                   onChange={(ids) => setServiceTechForm((prev) => ({ ...prev, [stageKey]: ids }))}
                                   sx={{ minWidth: 260, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }} />
                                 <Button size="small" variant="contained" onClick={() => {

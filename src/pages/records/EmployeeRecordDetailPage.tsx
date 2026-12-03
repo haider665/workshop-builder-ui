@@ -19,7 +19,8 @@ import { StatCard } from '../../components/StatCard'
 import { tableSectionSx, headerCellSx, bodyCellSx, tableHeaderSx, tableHeaderIconSx, tableHeaderTitleSx } from '../../theme/tableStyles'
 import { colors, radii } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import type { CWTaskStatus } from '../../types/cw'
 
 function statusChip(status: CWTaskStatus) {
@@ -32,6 +33,7 @@ function statusChip(status: CWTaskStatus) {
 export function EmployeeRecordDetailPage() {
   const { userId } = useParams()
   useBackendData()
+  const usersLoading = useCollectionLoading('users')
   const navigate = useNavigate()
 
   const users = useCwStore((s) => s.users)
@@ -89,9 +91,11 @@ export function EmployeeRecordDetailPage() {
         </Stack>
 
         {!user ? (
-          <SectionCard title="NOT FOUND" icon={<Person sx={{ fontSize: '1rem' }} />}>
-            <Typography sx={{ color: colors.slate[500], fontSize: '0.85rem', py: 2 }}>User not found.</Typography>
-          </SectionCard>
+          usersLoading ? <LoadingState label="Loading employee record…" detail="Fetching user and assigned task history." /> : (
+            <SectionCard title="NOT FOUND" icon={<Person sx={{ fontSize: '1rem' }} />}>
+              <Typography sx={{ color: colors.slate[500], fontSize: '0.85rem', py: 2 }}>User not found.</Typography>
+            </SectionCard>
+          )
         ) : (
           <>
             {/* Stat cards */}

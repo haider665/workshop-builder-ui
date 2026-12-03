@@ -38,7 +38,8 @@ import { useToast } from '../../hooks/useToast'
 import { tableSectionSx, headerCellSx, bodyCellSx, tableHeaderSx, tableHeaderIconSx, tableHeaderTitleSx } from '../../theme/tableStyles'
 import { colors, radii, pageLayout } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import type { CWJobStatus, CWTaskStatus } from '../../types/cw'
 import { workshopApi } from '../../services/workshopApi'
 
@@ -66,6 +67,7 @@ export function JobDetailsPage() {
   const toast = useToast()
   const { jobId } = useParams()
   useBackendData()
+  const jobsLoading = useCollectionLoading('jobs')
   const navigate = useNavigate()
 
   const jobs = useCwStore((s) => s.jobs)
@@ -249,6 +251,7 @@ export function JobDetailsPage() {
   }
 
   if (!job) {
+    if (jobsLoading) return <LoadingState label="Loading job…" detail="Fetching job cards and workshop context." />
     return (
       <Box sx={{ ...pageLayout, py: pageLayout.py, px: pageLayout.px }}>
         <Alert severity="warning">Job not found.</Alert>

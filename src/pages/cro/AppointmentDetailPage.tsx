@@ -37,7 +37,7 @@ import { RequestMasterDataButton } from '../../components/RequestMasterDataButto
 import { PresenceAutocomplete } from '../../components/PresenceAutocomplete'
 import { SAInspectionTabs } from '../../components/SAInspectionTabs'
 import { useCwStore } from '../../store/cwStore'
-import { useCREData } from '../../hooks/useCREData'
+import { useCREData, useCollectionLoading } from '../../hooks/useCREData'
 import { workshopApi } from '../../services/workshopApi'
 import { useToast } from '../../hooks/useToast'
 import { useSessionStore } from '../../store/sessionStore'
@@ -117,10 +117,11 @@ function ActionCard({ borderColor, children }: { borderColor: string; children: 
 export function AppointmentDetailPage() {
   const { appointmentId } = useParams<{ appointmentId: string }>()
   useCREData()
+  const usersLoading = useCollectionLoading('users')
   const navigate = useNavigate()
 
   const appointments = useCwStore((s) => s.appointments)
-  const hydrationStatus = useCwStore((s) => s.hydrationStatus)
+  const appointmentsLoading = useCollectionLoading('appointments')
   const vehicles = useCwStore((s) => s.vehicles)
   const customers = useCwStore((s) => s.customers)
   const users = useCwStore((s) => s.users)
@@ -356,7 +357,7 @@ export function AppointmentDetailPage() {
   }
 
   if (!appt) {
-    if (hydrationStatus !== 'ready') {
+    if (appointmentsLoading) {
       return <Box sx={{ minHeight: 260, display: 'grid', placeItems: 'center', p: 4 }}><Stack spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={30} /><Typography sx={{ fontWeight: 700, color: colors.slate[600] }}>Loading appointment…</Typography><Typography variant="body2" color="text.secondary">Fetching the latest customer, vehicle and workflow data.</Typography></Stack></Box>
     }
     return (
@@ -539,13 +540,13 @@ export function AppointmentDetailPage() {
             <Stack spacing={1.25}>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
                 <TextField select fullWidth label="Concern" value={adminConcernTargetId} onChange={(event) => setAdminConcernTargetId(event.target.value)}><MenuItem value="">Select concern</MenuItem>{(appt.concernItems ?? []).map((item) => <MenuItem key={item.id} value={item.id}>{item.concernName}</MenuItem>)}</TextField>
-                <PresenceAutocomplete label="Technician / Service Engineer" users={assignableWorkUsers} value={adminAssignmentUserId} onChange={setAdminAssignmentUserId} roleNames={roleNames} sx={{ flex: 1 }} />
+                <PresenceAutocomplete label="Technician / Service Engineer" users={assignableWorkUsers} value={adminAssignmentUserId} onChange={setAdminAssignmentUserId} roleNames={roleNames} loading={usersLoading} sx={{ flex: 1 }} />
                 <Button variant="outlined" onClick={() => void assignAdminSE('concern')} disabled={!adminConcernTargetId || !adminAssignmentUserId || !adminChangeReason.trim()} sx={{ minWidth: 170, fontWeight: 800 }}>Assign SE</Button>
                 <Button variant="outlined" onClick={() => void assignAdminTechnician('concern')} disabled={!adminConcernTargetId || !adminAssignmentUserId || !adminChangeReason.trim()} sx={{ minWidth: 170, fontWeight: 800 }}>Assign Technician</Button>
               </Stack>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
                 <TextField select fullWidth label="Service" value={adminServiceTargetId} onChange={(event) => setAdminServiceTargetId(event.target.value)}><MenuItem value="">Select service</MenuItem>{(appt.serviceItems ?? []).map((item) => <MenuItem key={item.id} value={item.id}>{item.serviceDescription}</MenuItem>)}</TextField>
-                <PresenceAutocomplete label="Technician / Service Engineer" users={assignableWorkUsers} value={adminAssignmentUserId} onChange={setAdminAssignmentUserId} roleNames={roleNames} sx={{ flex: 1 }} />
+                <PresenceAutocomplete label="Technician / Service Engineer" users={assignableWorkUsers} value={adminAssignmentUserId} onChange={setAdminAssignmentUserId} roleNames={roleNames} loading={usersLoading} sx={{ flex: 1 }} />
                 <Button variant="outlined" onClick={() => void assignAdminSE('service')} disabled={!adminServiceTargetId || !adminAssignmentUserId || !adminChangeReason.trim()} sx={{ minWidth: 170, fontWeight: 800 }}>Assign SE</Button>
                 <Button variant="outlined" onClick={() => void assignAdminTechnician('service')} disabled={!adminServiceTargetId || !adminAssignmentUserId || !adminChangeReason.trim()} sx={{ minWidth: 170, fontWeight: 800 }}>Assign Technician</Button>
               </Stack>
@@ -649,6 +650,7 @@ export function AppointmentDetailPage() {
             </Typography>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
               <PresenceAutocomplete label="Assign Service Advisor" users={activeSAUsers} value={selectedSAUserId}
+                loading={usersLoading}
                 onChange={setSelectedSAUserId} roleNames={roleNames} sx={{ minWidth: 280, '& .MuiOutlinedInput-root': { borderRadius: radii.sm, fontSize: '0.85rem' } }} />
               <Button variant="contained" disabled={!selectedSAUserId || (canAdminEdit && !adminChangeReason.trim())}
                 onClick={() => { if (canAdminEdit) void assignAdminSA(); else { assignSA(appt.id, selectedSAUserId); setSelectedSAUserId('') } }}
@@ -660,7 +662,7 @@ export function AppointmentDetailPage() {
         ) : (
           <SectionCard title="Service Advisor" icon={<Person sx={{ fontSize: '1rem' }} />}>
             <InfoRow label="Assigned SA" value={<strong>{assignedSA?.fullName ?? appt.assignedSAUserId}</strong>} />
-            {canAdminEdit && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 1.5 }}><PresenceAutocomplete label="Reassign Service Advisor" users={activeSAUsers} value={selectedSAUserId} onChange={setSelectedSAUserId} roleNames={roleNames} sx={{ flex: 1 }} /><Button variant="outlined" onClick={() => void assignAdminSA()} disabled={!selectedSAUserId || !adminChangeReason.trim()} sx={{ fontWeight: 800 }}>Reassign</Button></Stack>}
+            {canAdminEdit && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 1.5 }}><PresenceAutocomplete label="Reassign Service Advisor" users={activeSAUsers} value={selectedSAUserId} onChange={setSelectedSAUserId} roleNames={roleNames} loading={usersLoading} sx={{ flex: 1 }} /><Button variant="outlined" onClick={() => void assignAdminSA()} disabled={!selectedSAUserId || !adminChangeReason.trim()} sx={{ fontWeight: 800 }}>Reassign</Button></Stack>}
           </SectionCard>
         )}
 

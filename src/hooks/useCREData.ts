@@ -17,3 +17,16 @@ export function useBackendData() {
 
 /** @deprecated Use useBackendData instead */
 export const useCREData = useBackendData
+
+export function useCollectionStatus(key: string) {
+  return useCwStore((state) => state.collectionStatus[key] ?? 'idle')
+}
+
+/** True until the first page and all background pages for a collection arrive. */
+export function useCollectionLoading(key: string) {
+  return useCollectionStatus(key) !== 'ready'
+}
+
+export function useHydrationLoading() {
+  return useCwStore((state) => state.hydrationStatus !== 'ready')
+}

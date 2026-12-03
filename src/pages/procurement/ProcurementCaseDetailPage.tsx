@@ -43,6 +43,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { SectionCard } from '../../components/SectionCard'
+import { LoadingState } from '../../components/LoadingState'
 import { RequestMasterDataButton } from '../../components/RequestMasterDataButton'
 import { workshopApi, type CWMasterDataRequest } from '../../services/workshopApi'
 import { mapBackendProcurementCase, mapBackendPurchaseOrder, mapBackendPurchaseReceipt, mapBackendSupplierInvoice, mapBackendSupplierPayment } from '../../services/procurementAdapter'
@@ -1727,6 +1728,7 @@ export function ProcurementCaseDetailPage() {
   const [masterDataRequests, setMasterDataRequests] = useState<CWMasterDataRequest[]>([])
   const [caseActions, setCaseActions] = useState<{ stage: string; actions: Array<{ action: string; label: string; requiredRole?: string | null; allowed: boolean; roleAllowed?: boolean; missing?: string[]; disabledReason?: string | null; toStage: string }>; roles?: string[] } | null>(null)
   const [backendError, setBackendError] = useState<string | null>(null)
+  const [caseLoading, setCaseLoading] = useState(true)
   const [approvalQuotationId, setApprovalQuotationId] = useState('')
   const [quotationDialog, setQuotationDialog] = useState(false)
   const [editQuotation, setEditQuotation] = useState<Quotation | undefined>(undefined)
@@ -1737,13 +1739,20 @@ export function ProcurementCaseDetailPage() {
   useEffect(() => {
     if (!caseId || !selectedCompanyId) return
     let cancelled = false
+    setCaseLoading(true)
+    setBackendError(null)
     void workshopApi.procurementCase(caseId)
       .then(async (data) => {
         setApprovalQuotationId(String((data as Record<string, unknown>).selectedSupplierQuotationId || ''))
         const mapped = await hydrateBackendProcurementCase(data as Record<string, unknown>)
-        if (!cancelled) setBackendPc(mapped)
+        if (!cancelled) { setBackendPc(mapped); setCaseLoading(false) }
       })
-      .catch((cause) => { if (!cancelled) setBackendError(cause instanceof Error ? cause.message : 'Unable to load live case') })
+      .catch((cause) => {
+        if (!cancelled) {
+          setBackendError(cause instanceof Error ? cause.message : 'Unable to load live case')
+          setCaseLoading(false)
+        }
+      })
     return () => { cancelled = true }
   }, [caseId, selectedCompanyId])
   useEffect(() => {
@@ -1855,6 +1864,7 @@ export function ProcurementCaseDetailPage() {
   }, [pc?.id, pc?.parts])
 
   if (!pc) {
+    if (caseLoading) return <LoadingState label="Loading procurement case…" detail="Fetching quotations, purchase documents, and supplier context." />
     return (
       <Box sx={{ py: 6, textAlign: 'center' }}>
         <Typography sx={{ fontWeight: 700, fontSize: '1.1rem', color: colors.slate[600] }}>{backendError || 'Case not found'}</Typography>

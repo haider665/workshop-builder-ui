@@ -22,7 +22,8 @@ import { SectionCard } from '../../components/SectionCard'
 import { useToast } from '../../hooks/useToast'
 import { colors, radii } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import { useSessionStore } from '../../store/sessionStore'
 import { tasksService } from '../../services/tasks/tasksService'
 import type { CWTask, CWTaskField, CWTaskFieldValue, CWTaskStatus } from '../../types/cw'
@@ -67,6 +68,7 @@ export function TaskDetailPage() {
   const toast = useToast()
   const { taskId } = useParams()
   useBackendData()
+  const tasksLoading = useCollectionLoading('tasks')
 
   const navigate = useNavigate()
   const user = useSessionStore((s) => s.user)
@@ -201,6 +203,7 @@ export function TaskDetailPage() {
   }
 
   if (!task) {
+    if (tasksLoading) return <LoadingState label="Loading task…" detail="Fetching the task, fields, comments, and attachments." />
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Stack spacing={3}>

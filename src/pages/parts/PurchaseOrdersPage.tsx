@@ -790,6 +790,7 @@ export function PurchaseOrdersPage() {
             fullWidth
             required
           >
+            {vendors.length === 0 ? <MenuItem value="" disabled>{loading ? 'Loading vendors…' : 'No vendors available'}</MenuItem> : null}
             {vendors.map((v) => (
               <MenuItem key={v.id} value={v.id}>{v.name} ({v.code})</MenuItem>
             ))}
@@ -889,6 +890,8 @@ export function PurchaseOrdersPage() {
                       {/* Part select */}
                       <Autocomplete
                         options={parts}
+                        loading={loading}
+                        loadingText="Loading parts catalog…"
                         value={selectedPart}
                         onChange={(_, val) => updateLine(idx, { partId: val?.id ?? '' })}
                         getOptionLabel={(p) => `${p.partNumber} — ${p.name}`}

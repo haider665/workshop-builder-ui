@@ -6,30 +6,49 @@ const apiBaseUrl = configuredApiBaseUrl
 function apiActivity(delta: 1 | -1) { window.dispatchEvent(new CustomEvent('cw:api-activity', { detail: { delta } })) }
 
 let csrfTokenCache: string | null = null
+let csrfTokenRequest: Promise<string> | null = null
 let selectedCompanyContext = localStorage.getItem('cw.workshop.selectedCompany') || ''
 
 async function getCsrfToken(): Promise<string> {
   if (csrfTokenCache) return csrfTokenCache
+  if (csrfTokenRequest) return csrfTokenRequest
 
-  try {
-    const res = await fetch(`${apiBaseUrl}/api/method/workshop.api.auth.csrf_token`, {
-      credentials: 'include',
-    })
-    if (res.ok) {
-      const data = (await res.json()) as { message?: { csrf_token?: string } }
-      if (data.message?.csrf_token) {
-        csrfTokenCache = data.message.csrf_token
-        return csrfTokenCache
+  csrfTokenRequest = (async () => {
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/method/workshop.api.auth.csrf_token`, {
+        credentials: 'include',
+      })
+      if (res.ok) {
+        const data = (await res.json()) as { message?: { csrf_token?: string } }
+        if (data.message?.csrf_token) {
+          csrfTokenCache = data.message.csrf_token
+          return csrfTokenCache
+        }
       }
+    } catch {
+      // Fall through
     }
-  } catch {
-    // Fall through
-  }
-  return 'none'
+    return 'none'
+  })().finally(() => { csrfTokenRequest = null })
+
+  return csrfTokenRequest
 }
 
 function clearCsrfCache() {
   csrfTokenCache = null
+  csrfTokenRequest = null
+}
+
+const GET_CACHE_TTL_MS = 8000
+const getResponseCache = new Map<string, { expiresAt: number; value: unknown }>()
+const inFlightGets = new Map<string, Promise<unknown>>()
+
+function clearGetCache() {
+  getResponseCache.clear()
+}
+
+function getCacheKey(path: string) {
+  return `${selectedCompanyContext}:${path}`
 }
 
 type RequestOptions = {
@@ -37,6 +56,9 @@ type RequestOptions = {
   body?: unknown
   headers?: Record<string, string>
   silent?: boolean
+  /** GET responses are coalesced and briefly cached by default. */
+  cache?: boolean
+  signal?: AbortSignal
 }
 
 type QueryValue = string | number | boolean | null | undefined
@@ -268,24 +290,49 @@ async function ensureOk(response: Response, fallbackMessage: string) {
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET'
+  const useCache = method === 'GET' && options.cache !== false
+  const cacheKey = useCache ? getCacheKey(path) : ''
+
+  if (useCache) {
+    const cached = getResponseCache.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) return cached.value as T
+    const pending = inFlightGets.get(cacheKey)
+    if (pending) return pending as Promise<T>
+  }
+
   const csrfHeaders: Record<string, string> = method !== 'GET' ? { 'X-Frappe-CSRF-Token': await getCsrfToken() } : {}
 
-  if (!options.silent) apiActivity(1)
-  try {
-    const response = await fetch(`${apiBaseUrl}${path}`, {
-      method,
-      credentials: 'include',
-      headers: {
-        ...csrfHeaders,
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(selectedCompanyContext ? { 'X-CW-Company': selectedCompanyContext } : {}),
-        ...(options.headers ?? {}),
-      },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    })
-    await ensureOk(response, 'Request failed')
-    return readMessage<T>(response)
-  } finally { if (!options.silent) apiActivity(-1) }
+  const run = async (): Promise<T> => {
+    if (!options.silent) apiActivity(1)
+    try {
+      const response = await fetch(`${apiBaseUrl}${path}`, {
+        method,
+        credentials: 'include',
+        signal: options.signal,
+        headers: {
+          ...csrfHeaders,
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(selectedCompanyContext ? { 'X-CW-Company': selectedCompanyContext } : {}),
+          ...(options.headers ?? {}),
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      })
+      await ensureOk(response, 'Request failed')
+      const value = await readMessage<T>(response)
+      if (method !== 'GET') clearGetCache()
+      return value
+    } finally { if (!options.silent) apiActivity(-1) }
+  }
+
+  if (!useCache) return run()
+
+  const pending = run().then((value) => {
+    if (getResponseCache.size > 250) clearGetCache()
+    getResponseCache.set(cacheKey, { expiresAt: Date.now() + GET_CACHE_TTL_MS, value })
+    return value
+  }).finally(() => { inFlightGets.delete(cacheKey) })
+  inFlightGets.set(cacheKey, pending)
+  return pending
 }
 
 function buildQuery(params: Record<string, QueryValue>) {
@@ -337,6 +384,7 @@ export const workshopApi = {
 
     // After login, refresh cached CSRF token (Frappe rotates it)
     clearCsrfCache()
+    clearGetCache()
 
     await ensureOk(response, 'Login failed')
     return readMessage<AuthSessionDto>(response)
@@ -366,6 +414,7 @@ export const workshopApi = {
     if (response.status === 401) return
     await ensureOk(response, 'Logout failed')
     clearCsrfCache()
+    clearGetCache()
   },
 
   async uploadFile(file: File, opts: { folder?: string; isPrivate?: boolean } = {}) {
@@ -2075,7 +2124,7 @@ export const workshopApi = {
   } = {}): Promise<ApiListResponse<unknown>> {
     return request<ApiListResponse<unknown>>(
       `/api/method/workshop.api.notifications.list${buildQuery(params)}`,
-      { silent: true },
+      { silent: true, cache: false },
     )
   },
 

@@ -18,7 +18,8 @@ import { StatCard } from '../../components/StatCard'
 import { tableSectionSx, headerCellSx, bodyCellSx, tableHeaderSx, tableHeaderIconSx, tableHeaderTitleSx } from '../../theme/tableStyles'
 import { colors, radii } from '../../theme/tokens'
 import { useCwStore } from '../../store/cwStore'
-import { useBackendData } from '../../hooks/useCREData'
+import { useBackendData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import type { CWTaskStatus } from '../../types/cw'
 
 function statusChip(status: CWTaskStatus) {
@@ -31,12 +32,16 @@ function statusChip(status: CWTaskStatus) {
 export function VehicleHistoryDetailPage() {
   const { registrationNo } = useParams()
   useBackendData()
+  const tasksLoading = useCollectionLoading('tasks')
+  const jobsLoading = useCollectionLoading('jobs')
   const navigate = useNavigate()
   const tasks = useCwStore((s) => s.tasks)
   const jobs = useCwStore((s) => s.jobs)
   const shops = useCwStore((s) => s.shops)
   const taskAttachments = useCwStore((s) => s.taskAttachments)
   const taskFieldValues = useCwStore((s) => s.taskFieldValues)
+
+  if (tasksLoading || jobsLoading) return <LoadingState label="Loading vehicle history…" detail="Fetching jobs and tasks for this registration." />
 
   const reg = (registrationNo ?? '').trim()
   const relevantTasks = tasks

@@ -39,7 +39,8 @@ import { LiveCameraCapture } from '../../components/LiveCameraCapture'
 import { workshopApi } from '../../services/workshopApi'
 import { useCwStore } from '../../store/cwStore'
 import { useSessionStore } from '../../store/sessionStore'
-import { useCREData } from '../../hooks/useCREData'
+import { useCREData, useCollectionLoading } from '../../hooks/useCREData'
+import { LoadingState } from '../../components/LoadingState'
 import { colors, radii } from '../../theme/tokens'
 import { tableSectionSx, headerCellSx, bodyCellSx, tableHeaderSx, tableHeaderIconSx, tableHeaderTitleSx } from '../../theme/tableStyles'
 import type { CWVehicle, CWVehicleCategory, CWVehicleDocumentType, CWVehicleOwnershipTransfer, CWVehicleSize } from '../../types/cw'
@@ -69,6 +70,7 @@ function InfoRow({ label, value }: { label: string; value?: string | number | nu
 export function VehicleDetailPage() {
   const { vehicleId } = useParams()
   useCREData()
+  const vehiclesLoading = useCollectionLoading('vehicles')
   const navigate = useNavigate()
 
   const customers = useCwStore((s) => s.customers)
@@ -108,6 +110,7 @@ export function VehicleDetailPage() {
   }, [appointments, vehicle, users])
 
   if (!vehicle) {
+    if (vehiclesLoading) return <LoadingState label="Loading vehicle…" detail="Fetching vehicle details and service history." />
     return (
       <Box sx={{ py: { xs: 3, md: 4 }, px: { xs: 2, sm: 3, md: 4 } }}>
         <Stack spacing={3.5}>
