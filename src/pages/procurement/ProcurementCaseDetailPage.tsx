@@ -2422,7 +2422,16 @@ export function ProcurementCaseDetailPage() {
                 }
                 if (!item) throw new Error(`No purchasable Item master record found for ${line.partName}.`)
                 const delivery = line.deliveryDays && line.deliveryUnit ? ` · Delivery: ${line.deliveryDays} ${line.deliveryUnit}` : ''
-                return { itemCode: item.itemCode, qty: line.quantity, rate: line.unitPrice, description: `${line.partName}${delivery}`, partRequestId: part?.lineItemId }
+                const stockRequisition = backendPc.sourceType === 'Stock Requisition'
+                return {
+                  itemCode: item.itemCode,
+                  qty: line.quantity,
+                  rate: line.unitPrice,
+                  description: `${line.partName}${delivery}`,
+                  ...(stockRequisition
+                    ? { materialRequestId: backendPc.materialRequestId, materialRequestItemId: part?.lineItemId }
+                    : { partRequestId: part?.lineItemId }),
+                }
               }))
               const createdQuotation = editQuotation
                 ? await workshopApi.accountingUpdate('quotations', editQuotation.id, { supplierId: supplier.id, items: itemRows, terms: q.notes })
